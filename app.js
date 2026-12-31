@@ -2,7 +2,7 @@
 /* Fiche de visite Viabilis — écran (aucune donnée de client dans ce dépôt).
    Les fiches sont gardées dans le téléphone (IndexedDB) et envoyées au moteur privé (Apps Script) dès que le réseau le permet. */
 (function () {
-const CLE = 'estimation_viabilis_cle', ETAT = 'estimation_viabilis_etat', BASE = 'estimation-viabilis';
+const CLE = 'estimation_viabilis_cle', ETAT = 'estimation_viabilis_etat', AGENTS = 'estimation_viabilis_agents', BASE = 'estimation-viabilis';
 const ETATS = ['Neuf', 'Bon', 'Moyen', 'Vétuste', 'Non vérifié'];
 const ORIENT = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
 const PEB = ['A+', 'A', 'B', 'C', 'D', 'E', 'F', 'G'];
@@ -76,6 +76,8 @@ const S = [
   {ty:'row',q:[{k:'rdt_min',l:'Rendement brut min',ty:'num',u:'%'},{k:'rdt_max',l:'Rendement brut max',ty:'num',u:'%'}]},
   {ty:'rdt'}]},
  {t:'Le rapport',w:'bureau',q:[
+  {ty:'btn',id:'voir',l:'Voir le rapport'},
+  {k:'date_estim',l:"Date de l'estimation",ty:'date',rap:1,s:"Vide = date du jour. Le rapport est valable 3 mois."},
   {k:'photo',l:'Photo principale',ty:'photo',rap:1,s:'Choisissez-la parmi vos photos Nodalview.'},
   {k:'plan',l:'Plan du bien (ou 2e photo si maison / immeuble)',ty:'photo',rap:1},
   {ty:'row',q:[{k:'v_rapide',l:'Valeur rapide',ty:'num',u:'€',s:'= prix bas'},{k:'v_coeur',l:'Valeur coup de cœur',ty:'num',u:'€',s:'= prix haut'}]},
@@ -104,7 +106,7 @@ const garder = d => new Promise(ok => { if (!db) return ok(); const t = db.trans
 const effacer = id => new Promise(ok => { if (!db) return ok(); const t = db.transaction('dossiers', 'readwrite'); t.objectStore('dossiers').delete(id); t.oncomplete = ok; t.onerror = ok; });
 
 /* ---------- Connexion au moteur : le lien personnel contient « identifiant.clé » ---------- */
-let cle = null, etat = null, dossiers = [], cur = null, step = 0, view = 'home', ft = null, envoiEnCours = false, erreurEnvoi = '';
+let fiches = [], cle = null, etat = null, dossiers = [], cur = null, step = 0, view = 'home', ft = null, envoiEnCours = false, erreurEnvoi = '';
 function lireCode(t) { const m = /([\w-]{30,})\.([0-9a-f]{40})\s*$/.exec(t || ''); return m && { s: m[1], k: m[2] }; }
 async function appeler(action, d) {
   const r = await fetch('https://script.google.com/macros/s/' + cle.s + '/exec', { method: 'POST', body: JSON.stringify(Object.assign({ k: cle.k, action }, d || {})) });
@@ -114,8 +116,29 @@ async function appeler(action, d) {
 }
 async function rafraichirEtat() {
   if (!online()) return;
-  try { etat = await appeler('etat'); range.ecrire(ETAT, JSON.stringify(etat)); }
+  try { etat = await appeler('etat'); range.ecrire(ETAT, JSON.stringify(etat)); chargerAgents(); }
   catch (e) { if (e.metier && e.message === 'acces') { etat = null; range.ecrire(ETAT, ''); cle = null; range.ecrire(CLE, ''); view = 'login'; render(); } }
+}
+
+/* ---------- Fiches des agents (nom, IPI, GSM, photo, phrase) pour le rapport ---------- */
+async function chargerAgents() {
+  try { const r = await appeler('agents'); fiches = r.agents || []; range.ecrire(AGENTS, JSON.stringify(fiches)); } catch (e) {}
+}
+
+/* ---------- Rapport : les pages des maquettes, remplies avec la fiche ---------- */
+let retourRapport = 'form';
+function rapport() {
+  const pages = cur === 'rdv1' ? RAPPORT.premierRdv() : RAPPORT.rapport(cur.v, fiches.find(a => a.nom === cur.v.agent) || { nom: cur.v.agent || '' }, fiches, { photo: cur.photos && cur.photos.photo && cur.photos.photo.data, plan: cur.photos && cur.photos.plan && cur.photos.plan.data });
+  const f = Math.min(1, (Math.min(window.innerWidth, 900) - 24) / 794);
+  return '<div class="barre"><button class="b1" id="retour">← Retour</button><button class="b2" id="imprimer">Enregistrer en PDF</button></div>' +
+    '<div class="info ecran">Touchez « Enregistrer en PDF », puis choisissez « Enregistrer en PDF » ou « Imprimer » selon votre appareil.</div>' +
+    '<div id="pages">' + pages.map(p => '<div class="feuille" style="height:' + Math.round(1123 * f) + 'px"><div class="pg" style="transform:scale(' + f + ')">' + p + '</div></div>').join('') + '</div>';
+}
+function imprimer() {
+  const t = document.title;
+  document.title = cur === 'rdv1' ? 'Viabilis - methode d estimation' : 'Estimation Viabilis - ' + (cur.v.adresse || 'bien') + (cur.v.commune ? ' ' + cur.v.commune : '');
+  window.print();
+  setTimeout(() => { document.title = t; }, 1000);
 }
 
 /* ---------- Envoi des fiches en attente ---------- */
@@ -191,6 +214,7 @@ function field(q) {
   if (q.ty === 'row') return '<div class="row">' + q.q.map(field).join('') + '</div>';
   if (q.ty === 'refs') return refs();
   if (q.ty === 'rdt') return rdt();
+  if (q.ty === 'btn') return '<button type="button" class="big alt" id="' + q.id + '">' + esc(q.l) + '</button>';
   const tag = q.rap ? '<span class="tag">rapport</span>' : '';
   let h = '<div class="q"><label>' + esc(q.l) + tag + '</label>' + (q.s ? '<small>' + esc(q.s) + '</small>' : '');
   const val = v[q.k] == null ? '' : v[q.k];
@@ -241,7 +265,7 @@ function home() {
   const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉ'] };
   let h = header() + '<main><div class="hero"><h1>Fiche de visite</h1><p>' + (etat && etat.moi ? 'Bonjour ' + esc(etat.moi.split(' ')[0]) + '. ' : '') + 'Remplissez la fiche pendant la visite, même sans réseau. Elle est gardée sur ce téléphone et envoyée dès que la connexion revient.</p></div>';
   if (erreurEnvoi) h += '<div class="err">' + esc(erreurEnvoi) + '</div>';
-  h += '<button class="big" id="new">+ Nouvelle visite</button><div class="list"><h2>MES VISITES</h2>';
+  h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
   dossiers.forEach(d => {
     const v = d.v, st = ttl[d.status];
@@ -256,11 +280,12 @@ function done() {
   const w = cur.status !== 's';
   return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : 'Envoyé') + '</h2><p>' +
     (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : 'La fiche est bien arrivée au bureau.') +
-    '</p>' + (erreurEnvoi ? '<div class="err">' + esc(erreurEnvoi) + '</div>' : '') + '<button class="big" id="home">Retour à mes visites</button></div></main>';
+    '</p>' + (erreurEnvoi ? '<div class="err">' + esc(erreurEnvoi) + '</div>' : '') + '<button class="big alt" id="voir">Voir le rapport</button><button class="big" id="home">Retour à mes visites</button></div></main>';
 }
 function render() {
   const a = document.getElementById('app');
-  a.innerHTML = view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : form();
+  document.body.classList.toggle('mode-rapport', view === 'rapport');
+  a.innerHTML = view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : view === 'rapport' ? rapport() : form();
   if (view !== 'done') window.scrollTo(0, 0);
 }
 
@@ -269,6 +294,10 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('button,[data-open]'); if (!t) return;
   if (t.id === 'valider') { const c = lireCode(document.getElementById('lien').value); if (!c) { alertBox('Ce lien ne semble pas complet.'); return; } return connecter(c); }
   if (t.id === 'new') return nouveau();
+  if (t.id === 'voir') { retourRapport = view; view = 'rapport'; return render(); }
+  if (t.id === 'rdv1') { cur = 'rdv1'; retourRapport = 'home'; view = 'rapport'; return render(); }
+  if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } return render(); }
+  if (t.id === 'imprimer') return imprimer();
   if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = 0; view = 'form'; return render(); }
   if (t.id === 'home') { view = 'home'; return render(); }
   if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
@@ -303,12 +332,13 @@ function reseau() {
   const p = document.querySelector('.pill'); if (p) p.outerHTML = pilule();
   if (online()) { rafraichirEtat(); envoyerTout(); }
 }
+window.addEventListener('resize', () => { if (view === 'rapport') render(); });
 window.addEventListener('online', reseau); window.addEventListener('offline', reseau);
 setInterval(() => { if (online()) envoyerTout(); }, 60000);
 
 async function connecter(c) {
   cle = c; range.ecrire(CLE, JSON.stringify(c));
-  try { etat = await appeler('etat'); range.ecrire(ETAT, JSON.stringify(etat)); view = 'home'; render(); envoyerTout(); }
+  try { etat = await appeler('etat'); range.ecrire(ETAT, JSON.stringify(etat)); view = 'home'; render(); envoyerTout(); chargerAgents(); }
   catch (e) {
     if (e.metier && e.message === 'acces') { cle = null; range.ecrire(CLE, ''); view = 'login'; render(); alertBox("Ce lien n'est plus valable. Demandez-en un nouveau à Martin."); }
     else { view = 'home'; render(); } // hors ligne : on continue avec ce qui est gardé
@@ -321,6 +351,7 @@ async function connecter(c) {
   await ouvrirBase();
   dossiers = (await tout()).sort((a, b) => (b.cree || '').localeCompare(a.cree || ''));
   try { etat = JSON.parse(range.lire(ETAT) || 'null'); } catch (e) { etat = null; }
+  try { fiches = JSON.parse(range.lire(AGENTS) || '[]'); } catch (e) { fiches = []; }
   const duLien = lireCode(decodeURIComponent(location.hash.slice(1)));
   if (duLien) { history.replaceState(null, '', location.pathname); return connecter(duLien); }
   try { cle = JSON.parse(range.lire(CLE) || 'null'); } catch (e) { cle = null; }

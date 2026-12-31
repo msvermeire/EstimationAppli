@@ -9,7 +9,7 @@
 <title>Fiche de visite Viabilis</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icone-180.png">
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{--red:#D0143C;--navy:#22313F;--teal:#2E7A82;--grey:#F1F4F6;--line:#DCE3E8;--muted:#5a6873}
 *{box-sizing:border-box}
@@ -98,10 +98,27 @@ footer button{flex:1;font:inherit;font-weight:700;font-size:14px;padding:14px;bo
 .err{background:#fde8ec;color:var(--red);font-size:13px;font-weight:600;padding:10px 12px;border-radius:8px;margin-bottom:14px}
 .info{background:var(--grey);font-size:13px;padding:10px 12px;border-radius:8px;margin-bottom:14px;line-height:1.45}
 .sync{font-size:11px;color:var(--muted);font-weight:600;margin-top:6px}
+.big.alt{background:var(--navy)}
+.barre{position:sticky;top:0;z-index:7;background:#fff;display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.barre button{flex:1;font:inherit;font-weight:700;font-size:14px;padding:12px;border-radius:10px;border:0;cursor:pointer}
+body.mode-rapport{background:#cfd6db}body.mode-rapport .app{max-width:none;background:transparent}
+.ecran{margin:12px}
+#pages{padding:0 12px 40px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.feuille{width:100%;max-width:794px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.18);background:#fff}
+.feuille .pg{width:794px;height:1123px;transform-origin:0 0}
+@page{size:210mm 297mm;margin:0}
+@media print{
+ body,body.mode-rapport{background:#fff}.barre,.ecran{display:none!important}
+ #pages{padding:0;gap:0;display:block}
+ .feuille{height:auto!important;box-shadow:none;max-width:none;width:794px;overflow:visible}
+ .feuille .pg{transform:none!important;overflow:hidden;break-after:page;page-break-after:always}
+ *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 </style>
 </head>
 <body>
 <div class="app" id="app"></div>
+<script src="rapport.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
