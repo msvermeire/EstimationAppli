@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 16;
+const VERSION_APPLI = 17;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -239,6 +239,55 @@ async function recuperer() {
   voile.remove(); render(); alert(n ? n + ' fiche(s) récupérée(s).' : 'Toutes vos fiches sont déjà sur cet appareil.');
 }
 
+/* ---------- Simulation d'achat pour un acquéreur (Bruxelles) ---------- */
+// Barème des honoraires du notaire pour une vente (par tranches, hors TVA)
+const BAREME_VENTE = [[7500, 4.56], [17500, 2.85], [30000, 2.28], [45495, 1.71], [64095, 1.14], [250095, 0.57], [Infinity, 0.057]];
+function honorairesVente(p) { let h = 0, bas = 0; for (const [haut, t] of BAREME_VENTE) { if (p > bas) h += (Math.min(p, haut) - bas) * t / 100; bas = haut; } return h; }
+let sim = { prix: '', apport: '', taux: '3.2', duree: '25', abattement: 'Oui', fraisNotaire: '1300', fraisCreditPct: '2', fraisBanque: '500' };
+function calculSim() {
+  const prix = num(sim.prix) || 0, apport = num(sim.apport) || 0;
+  const avecAb = sim.abattement === 'Oui' && prix <= 600000;
+  const droits = Math.max(0, prix - (avecAb ? 200000 : 0)) * 0.125;
+  const notaire = honorairesVente(prix) * 1.21 + (num(sim.fraisNotaire) || 0);
+  const fraisAchat = droits + notaire;
+  let emprunt = Math.max(0, prix + fraisAchat - apport);
+  const fraisCredit = emprunt > 0 ? emprunt * (num(sim.fraisCreditPct) || 0) / 100 + (num(sim.fraisBanque) || 0) : 0;
+  emprunt = Math.max(0, emprunt + fraisCredit);
+  const i = (num(sim.taux) || 0) / 100 / 12, n = (num(sim.duree) || 0) * 12;
+  const mensualite = n ? (i ? emprunt * i / (1 - Math.pow(1 + i, -n)) : emprunt / n) : 0;
+  return { prix, apport, avecAb, droits, droitsSans: prix * 0.125, notaire, fraisAchat, fraisCredit, emprunt, mensualite, total: prix + fraisAchat + fraisCredit, quotite: prix ? emprunt / prix * 100 : 0, plafond: sim.abattement === 'Oui' && prix > 600000 };
+}
+const eurS = n => isFinite(n) ? Math.round(n).toLocaleString('fr-BE') + ' €' : '—';
+function simHtml() {
+  const c = calculSim(), champ = (k, l, u, aide) => '<div class="q"><label>' + l + '</label>' + (aide ? '<small>' + aide + '</small>' : '') + '<div class="unit"><input type="number" inputmode="decimal" step="any" data-sim="' + k + '" value="' + esc(sim[k]) + '">' + (u ? '<em>' + u + '</em>' : '') + '</div></div>';
+  const ligne = (l, v, fort) => '<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px' + (fort ? ';font-weight:800' : '') + '"><span>' + l + '</span><span>' + v + '</span></div>';
+  return '<div id="simres">' +
+    '<div class="res"><span>MENSUALITÉ ESTIMÉE</span><b>' + eurS(c.mensualite) + '</b></div>' +
+    ligne('Prix du bien', eurS(c.prix)) +
+    ligne('Droits d\'enregistrement (12,5 %)' + (c.avecAb ? ' avec abattement' : ''), eurS(c.droits)) +
+    (c.avecAb ? ligne('<small style="color:var(--teal)">Économie grâce à l\'abattement</small>', '<small style="color:var(--teal)">' + eurS(c.droitsSans - c.droits) + '</small>') : '') +
+    ligne('Notaire (honoraires TVAC + frais)', eurS(c.notaire)) +
+    ligne('Frais du crédit (acte + banque)', eurS(c.fraisCredit)) +
+    ligne('Coût total de l\'achat', eurS(c.total), true) +
+    ligne('Apport', eurS(c.apport)) +
+    ligne('Montant à emprunter', eurS(c.emprunt) + (c.prix ? ' (' + Math.round(c.quotite) + ' % du prix)' : ''), true) +
+    (c.plafond ? '<div class="err" style="margin-top:10px">Prix supérieur à 600 000 € : pas d\'abattement possible.</div>' : '') +
+    '</div>';
+}
+function simulation() {
+  return header() + '<main><button class="del" id="home">← Retour</button><h2 style="font-size:20px;margin:10px 0 4px">Simulation d\'achat</h2><p class="note" style="margin:0 0 16px">Pour un acquéreur, bien situé à Bruxelles. Estimation indicative.</p>' +
+    '<div class="q"><label>Prix du bien</label><div class="unit"><input type="number" inputmode="decimal" data-sim="prix" value="' + esc(sim.prix) + '"><em>€</em></div></div>' +
+    '<div class="row">' + ['apport|Apport personnel|€', 'taux|Taux du crédit|%'].map(x => { const [k, l, u] = x.split('|'); return '<div class="q"><label>' + l + '</label><div class="unit"><input type="number" inputmode="decimal" step="any" data-sim="' + k + '" value="' + esc(sim[k]) + '"><em>' + u + '</em></div></div>'; }).join('') + '</div>' +
+    '<div class="q"><label>Durée</label><div class="chips">' + ['15', '20', '25', '30'].map(d => '<button type="button" data-simc="duree" data-o="' + d + '" class="' + (sim.duree === d ? 'sel' : '') + '">' + d + ' ans</button>').join('') + '</div></div>' +
+    '<div class="q"><label>Abattement (habitation propre et unique)</label><small>Premiers 200 000 € sans droits, si le prix ne dépasse pas 600 000 € et que l\'acquéreur y habitera.</small><div class="chips">' + ['Oui', 'Non'].map(o => '<button type="button" data-simc="abattement" data-o="' + o + '" class="' + (sim.abattement === o ? 'sel' : '') + '">' + (o === 'Oui' ? 'Avec abattement' : 'Sans abattement') + '</button>').join('') + '</div></div>' +
+    simHtml() +
+    '<div class="sep">RÉGLAGES DES FRAIS</div>' +
+    '<div class="row">' + '<div class="q"><label>Frais du notaire hors honoraires</label><div class="unit"><input type="number" inputmode="decimal" data-sim="fraisNotaire" value="' + esc(sim.fraisNotaire) + '"><em>€</em></div></div>' +
+    '<div class="q"><label>Acte de crédit</label><div class="unit"><input type="number" inputmode="decimal" step="any" data-sim="fraisCreditPct" value="' + esc(sim.fraisCreditPct) + '"><em>%</em></div></div></div>' +
+    '<div class="q"><label>Frais de dossier de la banque</label><div class="unit"><input type="number" inputmode="decimal" data-sim="fraisBanque" value="' + esc(sim.fraisBanque) + '"><em>€</em></div></div>' +
+    '<p class="note">Droits : 12,5 %, abattement de 200 000 € jusqu\'à 600 000 € (Région de Bruxelles-Capitale). Honoraires du notaire selon le barème légal + TVA 21 %. Les frais de l\'acte de crédit et de la banque sont des estimations réglables. Chiffres à confirmer avec le notaire et la banque (calculateurs sur notaire.be).</p></main>';
+}
+
 /* ---------- Envoi des fiches en attente ---------- */
 async function envoyerTout() {
   if (envoiEnCours || !online() || !cle) return;
@@ -365,7 +414,7 @@ function home() {
   const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉE'], a: ['d', 'ARCHIVÉE'] };
   let h = header() + '<main><div class="hero"><h1>Fiche de visite</h1><p>' + (etat && etat.moi ? 'Bonjour ' + esc(etat.moi.split(' ')[0]) + '. ' : '') + 'Remplissez la fiche pendant la visite, même sans réseau. Elle est gardée sur ce téléphone et envoyée dès que la connexion revient.</p></div>';
   if (erreurEnvoi) h += '<div class="err">' + esc(erreurEnvoi) + '</div>';
-  h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button>' + (etat && etat.admin ? '<button class="big alt" id="equipe">Toutes les visites (équipe)</button>' : '') + '<div class="list"><h2>MES VISITES</h2>';
+  h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><button class="big alt" id="sim">Simulation d\'achat (acquéreur)</button>' + (etat && etat.admin ? '<button class="big alt" id="equipe">Toutes les visites (équipe)</button>' : '') + '<div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
   dossiers.filter(d => d.status !== 'a').concat(dossiers.filter(d => d.status === 'a')).forEach(d => {
     const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
@@ -385,7 +434,7 @@ function done() {
 function render() {
   const a = document.getElementById('app');
   document.body.classList.toggle('mode-rapport', view === 'rapport');
-  a.innerHTML = view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : view === 'rapport' ? rapport() : view === 'toutes' ? toutes() : form();
+  a.innerHTML = view === 'simulation' ? simulation() : view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : view === 'rapport' ? rapport() : view === 'toutes' ? toutes() : form();
   if (view !== 'done') window.scrollTo(0, 0);
 }
 
@@ -399,6 +448,8 @@ document.addEventListener('click', async e => {
   if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } else if (cur && cur.remote) cur = null; return render(); }
   if (t.id === 'equipe') { view = 'toutes'; return chargerEquipe(); }
   if (t.id === 'recuperer') return recuperer();
+  if (t.id === 'sim') { view = 'simulation'; return render(); }
+  if (t.dataset.simc) { sim[t.dataset.simc] = t.dataset.o; t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.o === sim[t.dataset.simc])); document.getElementById('simres').outerHTML = simHtml(); return; }
   if (t.dataset.fa != null) { filtreAgent = t.dataset.fa; return render(); }
   if (t.dataset.eq) return ouvrirEquipe(t.dataset.eq);
   if (t.id === 'imprimer') return imprimer();
@@ -437,6 +488,7 @@ document.addEventListener('click', async e => {
 function alertBox(m) { const l = document.querySelector('.login'); if (!l) return; let e = l.querySelector('.err'); if (!e) { e = document.createElement('div'); e.className = 'err'; l.insertBefore(e, l.querySelector('textarea')); } e.textContent = m; }
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.sim) { sim[t.dataset.sim] = t.value; document.getElementById('simres').outerHTML = simHtml(); return; }
   if (t.dataset.k) { cur.v[t.dataset.k] = t.value; modifie(); if (/^(loyer|rdt)_/.test(t.dataset.k)) { const el = document.getElementById('rdt'); if (el) el.outerHTML = rdt(); } return; }
   if (t.dataset.r != null) {
     const i = +t.dataset.r, r = cur.v.refs[i]; r[t.dataset.f] = t.value; modifie();
