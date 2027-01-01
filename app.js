@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 15;
+const VERSION_APPLI = 16;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -209,15 +209,34 @@ function toutes() {
     const st = f.archive ? ['d', 'ARCHIVÉE'] : f.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE'];
     h += '<div class="item' + (f.archive ? ' archive' : '') + '" data-eq="' + esc(f.id) + '"><div><b>' + esc([f.v.adresse, f.v.commune].filter(Boolean).join(', ') || 'Adresse à compléter') + '</b><span>' + esc([f.v.agent || f.par, f.v.nom, f.v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
-  return h + '</div><p class="note">Touchez une visite pour voir son rapport. Les données viennent du classeur.</p></main>';
+  return h + '</div><p class="note">Touchez une visite pour l\'ouvrir : vous pouvez la modifier, la renvoyer et voir son rapport. Elle est alors ajoutée à « Mes visites » sur ce téléphone.</p></main>';
+}
+/* Une fiche du classeur est rapatriée dans ce téléphone, pour être consultée ou modifiée */
+async function importer(f) {
+  let d = dossiers.find(x => x.id === f.id);
+  if (d) return d;
+  d = { id: f.id, v: f.v, status: f.archive ? 'a' : 's', avant: 's', envoye: f.recue, cree: f.recue, termine: f.termine, fichiers: Object.assign({}, f.fichiers), photos: {}, importe: true };
+  for (const k of ['photo', 'plan']) if (f.fichiers && f.fichiers[k]) { try { d.photos[k] = { data: (await appeler('fichier', { fichier: f.fichiers[k] })).data, id: f.fichiers[k] }; } catch (x) {} }
+  dossiers.push(d); dossiers.sort((a, b) => (b.cree || '').localeCompare(a.cree || '')); await garder(d);
+  return d;
 }
 async function ouvrirEquipe(id) {
   const f = equipe.find(x => x.id === id); if (!f) return;
-  const voile = document.createElement('div'); voile.className = 'attente'; voile.textContent = 'Chargement du rapport…'; document.body.appendChild(voile);
-  const photos = {};
-  for (const k of ['photo', 'plan']) if (f.fichiers && f.fichiers[k]) { try { photos[k] = { data: (await appeler('fichier', { fichier: f.fichiers[k] })).data }; } catch (x) {} }
-  voile.remove();
-  cur = { id: f.id, v: f.v, photos, remote: true }; retourRapport = 'toutes'; view = 'rapport'; render();
+  const voile = document.createElement('div'); voile.className = 'attente'; voile.textContent = 'Ouverture de la fiche…'; document.body.appendChild(voile);
+  try { cur = await importer(f); } finally { voile.remove(); }
+  step = S.findIndex(x => x.w === 'bureau'); view = 'form'; render();
+}
+async function recuperer() {
+  if (!online()) { alert('Il faut du réseau pour récupérer vos fiches.'); return; }
+  const voile = document.createElement('div'); voile.className = 'attente'; voile.textContent = 'Récupération de vos fiches…'; document.body.appendChild(voile);
+  let n = 0;
+  try {
+    let l;
+    try { l = (await appeler('mesfiches')).fiches || []; }
+    catch (x) { if (etat && etat.admin) l = ((await appeler('toutes')).fiches || []).filter(f => f.par === etat.moi); else throw x; } for (const f of l) if (!dossiers.some(x => x.id === f.id)) { await importer(f); n++; }
+  }
+  catch (x) { voile.remove(); alert(x.message || 'La récupération a échoué.'); return; }
+  voile.remove(); render(); alert(n ? n + ' fiche(s) récupérée(s).' : 'Toutes vos fiches sont déjà sur cet appareil.');
 }
 
 /* ---------- Envoi des fiches en attente ---------- */
@@ -352,7 +371,7 @@ function home() {
     const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
     h += '<div class="item' + (d.status === 'a' ? ' archive' : '') + '" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
-  return h + '</div><p class="note">Version ' + VERSION_APPLI + '. Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
+  return h + '</div><button class="del" id="recuperer">Récupérer mes fiches envoyées (autre appareil)</button><p class="note">Version ' + VERSION_APPLI + '. Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
 }
 function form() {
   return header() + '<main>' + S[step].q.map(field).join('') + '<div class="actions">' + (cur.status === 'a' ? '<button class="del" id="restaurer">Restaurer cette visite</button>' : '<button class="del" id="archiver">Archiver cette visite</button>') + (etat && etat.admin ? '<button class="del rouge" id="del">Supprimer définitivement</button>' : '') + '</div></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Terminer' : 'Suivant →') + '</button></footer>';
@@ -379,6 +398,7 @@ document.addEventListener('click', async e => {
   if (t.id === 'rdv1') { cur = 'rdv1'; retourRapport = 'home'; view = 'rapport'; return render(); }
   if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } else if (cur && cur.remote) cur = null; return render(); }
   if (t.id === 'equipe') { view = 'toutes'; return chargerEquipe(); }
+  if (t.id === 'recuperer') return recuperer();
   if (t.dataset.fa != null) { filtreAgent = t.dataset.fa; return render(); }
   if (t.dataset.eq) return ouvrirEquipe(t.dataset.eq);
   if (t.id === 'imprimer') return imprimer();
