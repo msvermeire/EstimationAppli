@@ -89,6 +89,9 @@ const S = [
   {k:'phrase_agent',l:'Votre phrase personnelle (facultatif)',ty:'area',rap:1,s:'Vide = votre phrase habituelle.'}]}
 ];
 
+// Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
+const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
+
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
 let db = null;
 function ouvrirBase() {
@@ -247,7 +250,7 @@ function field(q) {
   if (q.ty === 'refs') return refs();
   if (q.ty === 'rdt') return rdt();
   if (q.ty === 'btn') return '<button type="button" class="big alt" id="' + q.id + '">' + esc(q.l) + '</button>';
-  const tag = q.rap ? '<span class="tag">rapport</span>' : '';
+  const tag = (OBLIGATOIRES.some(o => o.k === q.k) ? ' <span style="color:var(--red)">*</span>' : '') + (q.rap ? '<span class="tag">rapport</span>' : '');
   let h = '<div class="q"><label>' + esc(q.l) + tag + '</label>' + (q.s ? '<small>' + esc(q.s) + '</small>' : '');
   const val = v[q.k] == null ? '' : v[q.k];
   switch (q.ty) {
@@ -336,6 +339,11 @@ document.addEventListener('click', async e => {
   if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
   if (t.id === 'next') {
     if (step < S.length - 1) { step++; return render(); }
+    const manque = OBLIGATOIRES.filter(o => !String(cur.v[o.k] || '').trim());
+    if (manque.length) {
+      alert('Avant d\'envoyer, complétez : ' + manque.map(o => o.l).join(', ') + '.');
+      step = manque[0].s; return render();
+    }
     cur.status = 'w'; await garder(cur); view = 'done'; render(); await envoyerTout(); return;
   }
   if (t.id === 'archiver' || t.id === 'restaurer') {
