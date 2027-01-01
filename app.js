@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 11;
+const VERSION_APPLI = 12;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -307,18 +307,18 @@ function home() {
   h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
   dossiers.filter(d => d.status !== 'a').concat(dossiers.filter(d => d.status === 'a')).forEach(d => {
-    const v = d.v, st = ttl[d.status];
+    const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
     h += '<div class="item' + (d.status === 'a' ? ' archive' : '') + '" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
   return h + '</div><p class="note">Version ' + VERSION_APPLI + '. Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
 }
 function form() {
-  return header() + '<main>' + S[step].q.map(field).join('') + '<div class="actions">' + (cur.status === 'a' ? '<button class="del" id="restaurer">Restaurer cette visite</button>' : '<button class="del" id="archiver">Archiver cette visite</button>') + (etat && etat.admin ? '<button class="del rouge" id="del">Supprimer définitivement</button>' : '') + '</div></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Envoyer' : 'Suivant →') + '</button></footer>';
+  return header() + '<main>' + S[step].q.map(field).join('') + '<div class="actions">' + (cur.status === 'a' ? '<button class="del" id="restaurer">Restaurer cette visite</button>' : '<button class="del" id="archiver">Archiver cette visite</button>') + (etat && etat.admin ? '<button class="del rouge" id="del">Supprimer définitivement</button>' : '') + '</div></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Terminer' : 'Suivant →') + '</button></footer>';
 }
 function done() {
   const w = cur.status !== 's';
-  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : 'Fiche envoyée') + '</h2><p>' +
-    (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : 'La fiche est bien arrivée au bureau.') +
+  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : (cur.termine ? 'Fiche terminée' : 'Visite envoyée')) + '</h2><p>' +
+    (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : (cur.termine ? 'La fiche complète est bien arrivée au bureau.' : 'La visite est au bureau. Rouvrez la fiche plus tard pour compléter la comparaison et le rapport.')) +
     '</p>' + (erreurEnvoi ? '<div class="err">' + esc(erreurEnvoi) + '</div>' : '') + '<button class="big alt" id="voir">Voir le rapport</button><button class="big" id="home">Retour à mes visites</button></div></main>';
 }
 function render() {
@@ -348,7 +348,7 @@ document.addEventListener('click', async e => {
       alert('Avant d\'envoyer, complétez : ' + manque.map(o => o.l).join(', ') + '.');
       step = manque[0].s; return render();
     }
-    cur.status = 'w'; await garder(cur); view = 'done'; render(); await envoyerTout(); return;
+    cur.termine = t.id === 'next'; cur.status = 'w'; await garder(cur); view = 'done'; render(); await envoyerTout(); return;
   }
   if (t.id === 'archiver' || t.id === 'restaurer') {
     const a = t.id === 'archiver';
