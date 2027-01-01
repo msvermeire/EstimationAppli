@@ -20,6 +20,7 @@ const S = [
  {t:'Le bien',w:'visite',q:[
   {k:'adresse',l:'Adresse (rue et numéro)',ty:'text',rap:1},
   {ty:'row',q:[{k:'cp',l:'Code postal',ty:'num'},{k:'commune',l:'Commune',ty:'text'}]},
+  {ty:'geo'},
   {k:'type',l:'Type de bien',ty:'chips',o:['Appartement','Rez-de-chaussée','Studio','Maison','Maison mixte','Villa','Immeuble','Commerce','Entrepôt'],rap:1},
   {k:'affectation',l:'Affectation',ty:'chips',o:['Logement','Commerce','Industrie','Atelier']},
   {k:'facades',l:'Nombre de façades',ty:'chips',o:['2','3','4']},
@@ -99,7 +100,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 19;
+const VERSION_APPLI = 20;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -141,7 +142,7 @@ async function chargerAgents() {
 /* ---------- Rapport : les pages des maquettes, remplies avec la fiche ---------- */
 let retourRapport = 'form';
 function rapport() {
-  const pages = cur === 'rdv1' ? RAPPORT.premierRdv() : RAPPORT.rapport(cur.v, fiches.find(a => a.nom === cur.v.agent) || { nom: cur.v.agent || '' }, fiches, { photo: cur.photos && cur.photos.photo && cur.photos.photo.data, plan: cur.photos && cur.photos.plan && cur.photos.plan.data });
+  const pages = cur === 'rdv1' ? RAPPORT.premierRdv() : RAPPORT.rapport(cur.v, fiches.find(a => a.nom === cur.v.agent) || { nom: cur.v.agent || '' }, fiches, { photo: cur.photos && cur.photos.photo && cur.photos.photo.data, plan: cur.photos && cur.photos.plan && cur.photos.plan.data, carte: cur.carte && cur.carte.data });
   const f = Math.min(1, (Math.min(window.innerWidth, 900) - 24) / 794);
   return '<div class="barre"><button class="b1" id="retour">← Retour</button><button class="b2" id="pdf">Créer le PDF</button></div>' +
     '<div class="info ecran">« Créer le PDF » fabrique le document : vous pouvez ensuite l\'enregistrer, l\'envoyer par e-mail ou l\'imprimer. <button class="del" id="imprimer">Imprimer directement</button></div>' +
@@ -370,6 +371,7 @@ function field(q) {
   if (q.ty === 'refs') return refs();
   if (q.ty === 'rdt') return rdt();
   if (q.ty === 'pv') return pv();
+  if (q.ty === 'geo') return geo();
   if (q.ty === 'note') return '<div class="info">' + esc(q.l) + '</div>';
   if (q.ty === 'btn') return '<button type="button" class="big alt" id="' + q.id + '">' + esc(q.l) + '</button>';
   const tag = (OBLIGATOIRES.some(o => o.k === q.k) ? ' <span style="color:var(--red)">*</span>' : '') + (q.rap ? '<span class="tag">rapport</span>' : '');
@@ -419,6 +421,56 @@ function pv() {
   const n = Math.max(0, +(v.date_estim || new Date().toISOString()).slice(0, 4) - an), lo = base * Math.pow(1 + (num(v.pv_min) || 2) / 100, n), hi = base * Math.pow(1 + (num(v.pv_max) || 3) / 100, n);
   return '<div class="res alt" id="pv"><span>VALEUR PAR L\'ÉVOLUTION DEPUIS L\'ACHAT</span><b>' + (pa > 0 && isFinite(an) ? fmt(lo) + ' – ' + fmt(hi) + ' €' : 'Prix ou année d\'achat non communiqué') + '</b></div>';
 }
+
+/* ---------- Localisation, vérification de l'adresse, carte du quartier ---------- */
+const cleAdr = v => [v.adresse, v.cp, v.commune].map(x => String(x || '').trim().toLowerCase()).join('|');
+const propre = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function geo() {
+  const v = cur.v, g = cur.geo || {};
+  let s = '';
+  if (g.etat === 'enc') s = '<div class="geo">' + esc(g.msg) + '</div>';
+  else if (g.etat === 'sugg') s = '<div class="geo sugg">Vouliez-vous dire <b>' + esc(g.sugg.adresse + ', ' + g.sugg.cp + ' ' + g.sugg.commune) + '</b> ? <button type="button" id="geo-ok">Utiliser</button></div>';
+  else if (g.etat === 'ko') s = '<div class="geo ko">Adresse introuvable : vérifiez la rue et le numéro.</div>';
+  else if (v.adr_ok && v.adr_ok === cleAdr(v)) s = '<div class="geo ok">✓ Adresse vérifiée</div>';
+  else if (v.adresse && !online()) s = '<div class="geo">Adresse à vérifier au retour du réseau.</div>';
+  return '<div id="geo" class="q"><button type="button" class="btgeo" id="geo-loc">📍 Me localiser</button>' + s + '</div>';
+}
+function majGeo() { const el = document.getElementById('geo'); if (el) el.outerHTML = geo(); }
+async function verifierAdresse() {
+  const v = cur.v;
+  if (!v.adresse || !online() || (v.adr_ok && v.adr_ok === cleAdr(v))) return majGeo();
+  cur.geo = { etat: 'enc', msg: "Vérification de l'adresse…" }; majGeo();
+  try { appliquerGeo(await appeler('geo', { q: [v.adresse, v.cp, v.commune, 'Belgique'].filter(Boolean).join(', ') }), false); }
+  catch (e) { cur.geo = {}; majGeo(); }
+}
+function appliquerGeo(r, remplir) {
+  const v = cur.v;
+  if (!r || !r.trouve) { cur.geo = { etat: 'ko' }; return majGeo(); }
+  const meme = propre(r.adresse) === propre(v.adresse) && (!v.cp || String(r.cp) === String(v.cp));
+  if (!remplir && !meme) { cur.geo = { etat: 'sugg', sugg: r }; return majGeo(); }
+  v.adresse = r.adresse || v.adresse; v.cp = r.cp || v.cp; v.commune = r.commune || v.commune;
+  v.lat = r.lat; v.lng = r.lng; v.adr_officielle = r.officielle;
+  v.adr_ok = r.num ? cleAdr(v) : '';
+  cur.geo = r.num ? {} : { etat: 'enc', msg: 'Numéro non trouvé : complétez-le, puis quittez le champ pour vérifier.' };
+  modifie(); render(); chargerCarte();
+}
+function localiser() {
+  if (!navigator.geolocation) { cur.geo = { etat: 'enc', msg: "Ce téléphone ne donne pas sa position." }; return majGeo(); }
+  if (!online()) { cur.geo = { etat: 'enc', msg: 'Pas de réseau : tapez l\'adresse, elle sera vérifiée au retour du réseau.' }; return majGeo(); }
+  cur.geo = { etat: 'enc', msg: 'Localisation en cours…' }; majGeo();
+  navigator.geolocation.getCurrentPosition(async p => {
+    try { appliquerGeo(await appeler('geo', { lat: p.coords.latitude, lng: p.coords.longitude }), true); }
+    catch (e) { cur.geo = { etat: 'ko' }; majGeo(); }
+  }, () => { cur.geo = { etat: 'enc', msg: 'Position indisponible : autorisez la localisation pour cette appli (Réglages du téléphone).' }; majGeo(); },
+  { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+}
+async function chargerCarte() {
+  if (!cur || cur === 'rdv1') return;
+  const v = cur.v;
+  if (!(v.lat && v.lng) || !online()) return;
+  if (cur.carte && cur.carte.lat === v.lat && cur.carte.lng === v.lng) return;
+  try { const r = await appeler('carte', { lat: v.lat, lng: v.lng }); if (r.data) { cur.carte = { lat: v.lat, lng: v.lng, data: r.data }; await garder(cur); } } catch (e) {}
+}
 function login() {
   return '<div class="login"><img src="logo.png" alt="Viabilis Immo"><h1>Fiche de visite</h1><p>Ouvrez le lien personnel reçu de Martin sur ce téléphone, ou collez-le ici.</p>' +
     '<textarea id="lien" placeholder="Votre lien personnel"></textarea><button class="big" id="valider">Valider</button></div>';
@@ -456,7 +508,9 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('button,[data-open],[data-eq]'); if (!t) return;
   if (t.id === 'valider') { const c = lireCode(document.getElementById('lien').value); if (!c) { alertBox('Ce lien ne semble pas complet.'); return; } return connecter(c); }
   if (t.id === 'new') return nouveau();
-  if (t.id === 'voir') { retourRapport = view; view = 'rapport'; return render(); }
+  if (t.id === 'geo-loc') return localiser();
+  if (t.id === 'geo-ok') return appliquerGeo(cur.geo && cur.geo.sugg, true);
+  if (t.id === 'voir') { await chargerCarte(); retourRapport = view; view = 'rapport'; return render(); }
   if (t.id === 'rdv1') { cur = 'rdv1'; retourRapport = 'home'; view = 'rapport'; return render(); }
   if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } else if (cur && cur.remote) cur = null; return render(); }
   if (t.id === 'equipe') { view = 'toutes'; return chargerEquipe(); }
@@ -502,7 +556,7 @@ function alertBox(m) { const l = document.querySelector('.login'); if (!l) retur
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.sim) { sim[t.dataset.sim] = t.value; document.getElementById('simres').outerHTML = simHtml(); return; }
-  if (t.dataset.k) { cur.v[t.dataset.k] = t.value; modifie(); if (/^(loyer|rdt)_/.test(t.dataset.k)) { const el = document.getElementById('rdt'); if (el) el.outerHTML = rdt(); } if (/^(pv_|prix_achat|annee_achat|travaux_montant|date_estim)/.test(t.dataset.k)) { const el = document.getElementById('pv'); if (el) el.outerHTML = pv(); } return; }
+  if (t.dataset.k) { cur.v[t.dataset.k] = t.value; modifie(); if (/^(loyer|rdt)_/.test(t.dataset.k)) { const el = document.getElementById('rdt'); if (el) el.outerHTML = rdt(); } if (/^(pv_|prix_achat|annee_achat|travaux_montant|date_estim)/.test(t.dataset.k)) { const el = document.getElementById('pv'); if (el) el.outerHTML = pv(); } if (/^(adresse|cp|commune)$/.test(t.dataset.k)) { if (cur.geo && cur.geo.etat !== 'enc') cur.geo = {}; majGeo(); } return; }
   if (t.dataset.r != null) {
     const i = +t.dataset.r, r = cur.v.refs[i]; r[t.dataset.f] = t.value; modifie();
     const m = num(r.prix) / num(r.surf); t.closest('.card').querySelector('.n em').textContent = isFinite(m) && m > 0 ? fmt(m) + ' €/m²' : '';
@@ -510,7 +564,8 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('change', async e => {
-  const t = e.target; if (!t.dataset.p || !t.files || !t.files[0]) return;
+  const t = e.target;
+  if (t.dataset && /^(adresse|cp|commune)$/.test(t.dataset.k || '')) return verifierAdresse(); if (!t.dataset.p || !t.files || !t.files[0]) return;
   try { const data = await reduire(t.files[0]); cur.photos = cur.photos || {}; cur.photos[t.dataset.p] = { data, nom: t.files[0].name }; modifie(); render(); }
   catch (x) { alert("Cette photo n'a pas pu être lue."); }
 });
