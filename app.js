@@ -67,7 +67,9 @@ const S = [
   {k:'motivation',l:'Motivation de la vente',ty:'chips',o:["Achat d'un autre bien",'Succession','Séparation','Mutation','Investissement','Autre']},
   {k:'delai_proprio',l:'Délai souhaité',ty:'chips',o:['Urgent','3 à 6 mois','Pas pressé']},
   {k:'agences',l:'Autres agences contactées',ty:'text'},
-  {k:'remarques',l:'Remarques libres',ty:'area'}]},
+  {k:'remarques',l:'Remarques libres',ty:'area'},
+  {ty:'note',l:"La visite est terminée ? Envoyez-la au bureau maintenant. Vous compléterez la comparaison et le rapport plus tard : il suffira de renvoyer la fiche."},
+  {ty:'btn',id:'envoyer',l:'Terminer la visite et envoyer'}]},
  {t:'Comparaison',w:'bureau',q:[
   {k:'refs',ty:'refs'},
   {k:'positionnement',l:'Votre bien par rapport à ces références',ty:'area',rap:1,s:'Une phrase simple pour le client.'},
@@ -90,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 7;
+const VERSION_APPLI = 8;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -250,6 +252,7 @@ function field(q) {
   if (q.ty === 'row') return '<div class="row">' + q.q.map(field).join('') + '</div>';
   if (q.ty === 'refs') return refs();
   if (q.ty === 'rdt') return rdt();
+  if (q.ty === 'note') return '<div class="info">' + esc(q.l) + '</div>';
   if (q.ty === 'btn') return '<button type="button" class="big alt" id="' + q.id + '">' + esc(q.l) + '</button>';
   const tag = (OBLIGATOIRES.some(o => o.k === q.k) ? ' <span style="color:var(--red)">*</span>' : '') + (q.rap ? '<span class="tag">rapport</span>' : '');
   let h = '<div class="q"><label>' + esc(q.l) + tag + '</label>' + (q.s ? '<small>' + esc(q.s) + '</small>' : '');
@@ -338,8 +341,8 @@ document.addEventListener('click', async e => {
   if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = 0; view = 'form'; return render(); }
   if (t.id === 'home') { view = 'home'; return render(); }
   if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
-  if (t.id === 'next') {
-    if (step < S.length - 1) { step++; return render(); }
+  if (t.id === 'next' && step < S.length - 1) { step++; return render(); }
+  if (t.id === 'next' || t.id === 'envoyer') {
     const manque = OBLIGATOIRES.filter(o => !String(cur.v[o.k] || '').trim());
     if (manque.length) {
       alert('Avant d\'envoyer, complétez : ' + manque.map(o => o.l).join(', ') + '.');
