@@ -9,8 +9,15 @@
 <title>Fiche de visite Viabilis</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icone-180.png">
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Montserrat;font-style:normal;font-weight:400;font-display:swap;src:url(fonts/montserrat-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-style:normal;font-weight:500;font-display:swap;src:url(fonts/montserrat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-style:normal;font-weight:600;font-display:swap;src:url(fonts/montserrat-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-style:normal;font-weight:700;font-display:swap;src:url(fonts/montserrat-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-style:normal;font-weight:800;font-display:swap;src:url(fonts/montserrat-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:Caveat;font-style:normal;font-weight:500;font-display:swap;src:url(fonts/caveat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Caveat;font-style:normal;font-weight:700;font-display:swap;src:url(fonts/caveat-latin-700-normal.woff2) format("woff2")}
+
 :root{--red:#D0143C;--navy:#22313F;--teal:#2E7A82;--grey:#F1F4F6;--line:#DCE3E8;--muted:#5a6873}
 *{box-sizing:border-box}
 html,body{margin:0;background:#e9edf0;font-family:Montserrat,system-ui,sans-serif;color:var(--navy)}
@@ -99,6 +106,8 @@ footer button{flex:1;font:inherit;font-weight:700;font-size:14px;padding:14px;bo
 .info{background:var(--grey);font-size:13px;padding:10px 12px;border-radius:8px;margin-bottom:14px;line-height:1.45}
 .sync{font-size:11px;color:var(--muted);font-weight:600;margin-top:6px}
 .big.alt{background:var(--navy)}
+.attente{position:fixed;inset:0;background:rgba(34,49,63,.75);z-index:50;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;text-align:center;padding:30px}
+#rendu{position:fixed;left:-20000px;top:0;width:794px}
 .item.archive{opacity:.45;background:#f4f4f4}
 .actions{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:10px}
 .del.rouge{color:var(--red)}

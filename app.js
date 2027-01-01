@@ -130,10 +130,41 @@ let retourRapport = 'form';
 function rapport() {
   const pages = cur === 'rdv1' ? RAPPORT.premierRdv() : RAPPORT.rapport(cur.v, fiches.find(a => a.nom === cur.v.agent) || { nom: cur.v.agent || '' }, fiches, { photo: cur.photos && cur.photos.photo && cur.photos.photo.data, plan: cur.photos && cur.photos.plan && cur.photos.plan.data });
   const f = Math.min(1, (Math.min(window.innerWidth, 900) - 24) / 794);
-  return '<div class="barre"><button class="b1" id="retour">← Retour</button><button class="b2" id="imprimer">Enregistrer en PDF</button></div>' +
-    '<div class="info ecran">Touchez « Enregistrer en PDF », puis choisissez « Enregistrer en PDF » ou « Imprimer » selon votre appareil.</div>' +
+  return '<div class="barre"><button class="b1" id="retour">← Retour</button><button class="b2" id="pdf">Créer le PDF</button></div>' +
+    '<div class="info ecran">« Créer le PDF » fabrique le document : vous pouvez ensuite l\'enregistrer, l\'envoyer par e-mail ou l\'imprimer. <button class="del" id="imprimer">Imprimer directement</button></div>' +
     '<div id="pages">' + pages.map(p => '<div class="feuille" style="height:' + Math.round(1123 * f) + 'px"><div class="pg" style="transform:scale(' + f + ')">' + p + '</div></div>').join('') + '</div>';
 }
+/* PDF fabriqué dans le téléphone : chaque page est photographiée en haute définition, puis assemblée */
+function chargerScript(src) { return new Promise((ok, ko) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = ko; document.head.appendChild(x); }); }
+function nomPdf() { return (cur === 'rdv1' ? 'Viabilis - Notre methode d estimation' : 'Estimation Viabilis - ' + (cur.v.adresse || 'bien') + (cur.v.commune ? ' ' + cur.v.commune : '')).replace(/[^\w\u00C0-\u017F .-]/g, '') + '.pdf'; }
+async function creerPdf() {
+  const voile = document.createElement('div'); voile.className = 'attente'; voile.textContent = 'Création du PDF…'; document.body.appendChild(voile);
+  const zone = document.createElement('div'); zone.id = 'rendu'; document.body.appendChild(zone);
+  try {
+    await Promise.all([chargerScript('vendor/html-to-image.js'), chargerScript('vendor/jspdf.umd.min.js')]);
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    const pages = [...document.querySelectorAll('#pages .pg')];
+    const doc = new jspdf.jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+    for (let i = 0; i < pages.length; i++) {
+      voile.textContent = 'Création du PDF… page ' + (i + 1) + ' / ' + pages.length;
+      zone.innerHTML = pages[i].innerHTML;
+      const n = zone.firstElementChild, o = { width: 794, height: 1123, pixelRatio: 2, quality: 0.9, backgroundColor: '#ffffff' };
+      await htmlToImage.toJpeg(n, o); // Safari : le premier passage charge les images
+      const img = await htmlToImage.toJpeg(n, o);
+      if (i) doc.addPage();
+      doc.addImage(img, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+    }
+    const blob = doc.output('blob'), nom = nomPdf(), f = new File([blob], nom, { type: 'application/pdf' });
+    voile.remove(); zone.remove();
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      try { await navigator.share({ files: [f], title: nom }); } catch (x) { if (x && x.name !== 'AbortError') telecharger(blob, nom); }
+    } else telecharger(blob, nom);
+  } catch (x) {
+    voile.remove(); zone.remove();
+    alert("Le PDF n'a pas pu être créé" + (online() ? '.' : ' : ouvrez une fois l\'application avec du réseau pour qu\'elle garde ce qu\'il faut.'));
+  }
+}
+function telecharger(blob, nom) { const u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = nom; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
 function imprimer() {
   const t = document.title;
   document.title = cur === 'rdv1' ? 'Viabilis - methode d estimation' : 'Estimation Viabilis - ' + (cur.v.adresse || 'bien') + (cur.v.commune ? ' ' + cur.v.commune : '');
@@ -299,6 +330,7 @@ document.addEventListener('click', async e => {
   if (t.id === 'rdv1') { cur = 'rdv1'; retourRapport = 'home'; view = 'rapport'; return render(); }
   if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } return render(); }
   if (t.id === 'imprimer') return imprimer();
+  if (t.id === 'pdf') return creerPdf();
   if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = 0; view = 'form'; return render(); }
   if (t.id === 'home') { view = 'home'; return render(); }
   if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
