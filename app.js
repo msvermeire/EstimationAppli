@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 13;
+const VERSION_APPLI = 14;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -161,10 +161,22 @@ async function creerPdf() {
       doc.addImage(img, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
     }
     const blob = doc.output('blob'), nom = nomPdf(), f = new File([blob], nom, { type: 'application/pdf' });
-    voile.remove(); zone.remove();
-    if (navigator.canShare && navigator.canShare({ files: [f] })) {
-      try { await navigator.share({ files: [f], title: nom }); } catch (x) { if (x && x.name !== 'AbortError') telecharger(blob, nom); }
-    } else telecharger(blob, nom);
+    zone.remove();
+    let copie = '';
+    if (cur !== 'rdv1' && cur.id && online() && cle) {
+      voile.textContent = 'Rangement de la copie dans le dossier du bien…';
+      try { const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = ko; fr.readAsDataURL(blob); });
+        await appeler('rapport', { id: cur.id, nom, data: b64 }); copie = 'Copie rangée dans le dossier Drive du bien (elle remplace la précédente).'; }
+      catch (x) { copie = "La copie n'a pas pu être rangée dans Drive."; }
+    } else if (cur !== 'rdv1') copie = 'Pas de réseau : aucune copie dans Drive cette fois.';
+    voile.innerHTML = '<div><div style="font-size:20px;margin-bottom:10px">PDF prêt ✓</div>' + (copie ? '<div style="font-size:13px;font-weight:500;margin-bottom:18px">' + esc(copie) + '</div>' : '') +
+      '<button class="big" id="pdf-partager">Enregistrer ou envoyer le PDF</button><button class="big alt" id="pdf-fermer">Fermer</button></div>';
+    voile.querySelector('#pdf-fermer').onclick = () => voile.remove();
+    voile.querySelector('#pdf-partager').onclick = async () => {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) {
+        try { await navigator.share({ files: [f], title: nom }); } catch (x) { if (x && x.name !== 'AbortError') telecharger(blob, nom); }
+      } else telecharger(blob, nom);
+    };
   } catch (x) {
     voile.remove(); zone.remove();
     alert("Le PDF n'a pas pu être créé" + (online() ? '.' : ' : ouvrez une fois l\'application avec du réseau pour qu\'elle garde ce qu\'il faut.'));
@@ -176,6 +188,36 @@ function imprimer() {
   document.title = cur === 'rdv1' ? 'Viabilis - methode d estimation' : 'Estimation Viabilis - ' + (cur.v.adresse || 'bien') + (cur.v.commune ? ' ' + cur.v.commune : '');
   window.print();
   setTimeout(() => { document.title = t; }, 1000);
+}
+
+/* ---------- Administrateur : toutes les visites de l'équipe ---------- */
+let equipe = null, filtreAgent = '', erreurEquipe = '';
+async function chargerEquipe() {
+  erreurEquipe = ''; equipe = null; render();
+  try { equipe = (await appeler('toutes')).fiches || []; } catch (x) { erreurEquipe = online() ? (x.message || 'Erreur') : 'Il faut du réseau pour voir les visites de l\'équipe.'; equipe = []; }
+  if (view === 'toutes') render();
+}
+function toutes() {
+  let h = header() + '<main><button class="del" id="home">← Mes visites</button><div class="list" style="margin-top:10px"><h2>TOUTES LES VISITES DE L\'ÉQUIPE</h2>';
+  if (erreurEquipe) h += '<div class="err">' + esc(erreurEquipe) + '</div>';
+  if (!equipe) return h + '<div class="empty">Chargement…</div></div></main>';
+  const noms = [...new Set(equipe.map(f => f.v.agent || f.par).filter(Boolean))].sort();
+  h += '<div class="chips" style="margin-bottom:14px">' + ['Tous'].concat(noms).map(n => '<button type="button" data-fa="' + esc(n === 'Tous' ? '' : n) + '" class="' + ((n === 'Tous' ? '' : n) === filtreAgent ? 'sel' : '') + '">' + esc(n) + '</button>').join('') + '</div>';
+  const l = equipe.filter(f => !filtreAgent || (f.v.agent || f.par) === filtreAgent);
+  if (!l.length) h += '<div class="empty">Aucune visite.</div>';
+  l.forEach(f => {
+    const st = f.archive ? ['d', 'ARCHIVÉE'] : f.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE'];
+    h += '<div class="item' + (f.archive ? ' archive' : '') + '" data-eq="' + esc(f.id) + '"><div><b>' + esc([f.v.adresse, f.v.commune].filter(Boolean).join(', ') || 'Adresse à compléter') + '</b><span>' + esc([f.v.agent || f.par, f.v.nom, f.v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
+  });
+  return h + '</div><p class="note">Touchez une visite pour voir son rapport. Les données viennent du classeur.</p></main>';
+}
+async function ouvrirEquipe(id) {
+  const f = equipe.find(x => x.id === id); if (!f) return;
+  const voile = document.createElement('div'); voile.className = 'attente'; voile.textContent = 'Chargement du rapport…'; document.body.appendChild(voile);
+  const photos = {};
+  for (const k of ['photo', 'plan']) if (f.fichiers && f.fichiers[k]) { try { photos[k] = { data: (await appeler('fichier', { fichier: f.fichiers[k] })).data }; } catch (x) {} }
+  voile.remove();
+  cur = { id: f.id, v: f.v, photos, remote: true }; retourRapport = 'toutes'; view = 'rapport'; render();
 }
 
 /* ---------- Envoi des fiches en attente ---------- */
@@ -194,7 +236,7 @@ async function envoyerTout() {
           p.id = r.fichier; d.fichiers[k] = r.fichier; await garder(d);
         }
       }
-      await appeler('envoyer', { id: d.id, v: d.v, fichiers: d.fichiers });
+      await appeler('envoyer', { id: d.id, v: d.v, fichiers: d.fichiers, termine: !!d.termine });
       d.status = 's'; d.envoye = new Date().toISOString(); await garder(d);
     }
     for (const d of aSignaler) { await appeler('archiver', { id: d.id, archive: d.archSignal }); delete d.archSignal; await garder(d); }
@@ -304,7 +346,7 @@ function home() {
   const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉE'], a: ['d', 'ARCHIVÉE'] };
   let h = header() + '<main><div class="hero"><h1>Fiche de visite</h1><p>' + (etat && etat.moi ? 'Bonjour ' + esc(etat.moi.split(' ')[0]) + '. ' : '') + 'Remplissez la fiche pendant la visite, même sans réseau. Elle est gardée sur ce téléphone et envoyée dès que la connexion revient.</p></div>';
   if (erreurEnvoi) h += '<div class="err">' + esc(erreurEnvoi) + '</div>';
-  h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
+  h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button>' + (etat && etat.admin ? '<button class="big alt" id="equipe">Toutes les visites (équipe)</button>' : '') + '<div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
   dossiers.filter(d => d.status !== 'a').concat(dossiers.filter(d => d.status === 'a')).forEach(d => {
     const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
@@ -324,18 +366,21 @@ function done() {
 function render() {
   const a = document.getElementById('app');
   document.body.classList.toggle('mode-rapport', view === 'rapport');
-  a.innerHTML = view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : view === 'rapport' ? rapport() : form();
+  a.innerHTML = view === 'login' ? login() : view === 'home' ? home() : view === 'done' ? done() : view === 'rapport' ? rapport() : view === 'toutes' ? toutes() : form();
   if (view !== 'done') window.scrollTo(0, 0);
 }
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button,[data-open]'); if (!t) return;
+  const t = e.target.closest('button,[data-open],[data-eq]'); if (!t) return;
   if (t.id === 'valider') { const c = lireCode(document.getElementById('lien').value); if (!c) { alertBox('Ce lien ne semble pas complet.'); return; } return connecter(c); }
   if (t.id === 'new') return nouveau();
   if (t.id === 'voir') { retourRapport = view; view = 'rapport'; return render(); }
   if (t.id === 'rdv1') { cur = 'rdv1'; retourRapport = 'home'; view = 'rapport'; return render(); }
-  if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } return render(); }
+  if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } else if (cur && cur.remote) cur = null; return render(); }
+  if (t.id === 'equipe') { view = 'toutes'; return chargerEquipe(); }
+  if (t.dataset.fa != null) { filtreAgent = t.dataset.fa; return render(); }
+  if (t.dataset.eq) return ouvrirEquipe(t.dataset.eq);
   if (t.id === 'imprimer') return imprimer();
   if (t.id === 'pdf') return creerPdf();
   if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = cur.envoye ? S.findIndex(x => x.w === 'bureau') : 0; view = 'form'; return render(); }
