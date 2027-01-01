@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 9;
+const VERSION_APPLI = 10;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -403,7 +403,14 @@ async function connecter(c) {
 
 /* ---------- Démarrage ---------- */
 (async function () {
-  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
+  if ('serviceWorker' in navigator) {
+    try {
+      const avait = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+      // Nouvelle version installée : on recharge une fois pour l'afficher
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (avait && !window._recharge) { window._recharge = true; location.reload(); } });
+    } catch (e) {}
+  }
   await ouvrirBase();
   dossiers = (await tout()).sort((a, b) => (b.cree || '').localeCompare(a.cree || ''));
   try { etat = JSON.parse(range.lire(ETAT) || 'null'); } catch (e) { etat = null; }
