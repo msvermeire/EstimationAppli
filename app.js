@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 12;
+const VERSION_APPLI = 13;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -307,7 +307,7 @@ function home() {
   h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
   dossiers.filter(d => d.status !== 'a').concat(dossiers.filter(d => d.status === 'a')).forEach(d => {
-    const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
+    const v = d.v, st = d.status === 's' ? (d.termine ? ['s', 'ESTIMATION TERMINÉE'] : ['w', 'VISITE ENVOYÉE']) : ttl[d.status];
     h += '<div class="item' + (d.status === 'a' ? ' archive' : '') + '" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
   return h + '</div><p class="note">Version ' + VERSION_APPLI + '. Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
@@ -317,8 +317,8 @@ function form() {
 }
 function done() {
   const w = cur.status !== 's';
-  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : (cur.termine ? 'Fiche terminée' : 'Visite envoyée')) + '</h2><p>' +
-    (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : (cur.termine ? 'La fiche complète est bien arrivée au bureau.' : 'La visite est au bureau. Rouvrez la fiche plus tard pour compléter la comparaison et le rapport.')) +
+  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : (cur.termine ? 'Estimation terminée' : 'Visite envoyée')) + '</h2><p>' +
+    (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : (cur.termine ? 'L\'estimation complète est bien arrivée au bureau.' : 'La visite est au bureau. Rouvrez la fiche plus tard pour compléter la comparaison et le rapport.')) +
     '</p>' + (erreurEnvoi ? '<div class="err">' + esc(erreurEnvoi) + '</div>' : '') + '<button class="big alt" id="voir">Voir le rapport</button><button class="big" id="home">Retour à mes visites</button></div></main>';
 }
 function render() {
