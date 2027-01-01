@@ -90,6 +90,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
+const VERSION_APPLI = 7;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -306,7 +307,7 @@ function home() {
     const v = d.v, st = ttl[d.status];
     h += '<div class="item' + (d.status === 'a' ? ' archive' : '') + '" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
-  return h + '</div><p class="note">Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
+  return h + '</div><p class="note">Version ' + VERSION_APPLI + '. Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
 }
 function form() {
   return header() + '<main>' + S[step].q.map(field).join('') + '<div class="actions">' + (cur.status === 'a' ? '<button class="del" id="restaurer">Restaurer cette visite</button>' : '<button class="del" id="archiver">Archiver cette visite</button>') + (etat && etat.admin ? '<button class="del rouge" id="del">Supprimer définitivement</button>' : '') + '</div></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Envoyer' : 'Suivant →') + '</button></footer>';
