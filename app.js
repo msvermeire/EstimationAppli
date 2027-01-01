@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 8;
+const VERSION_APPLI = 9;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -338,7 +338,7 @@ document.addEventListener('click', async e => {
   if (t.id === 'retour') { view = retourRapport; if (cur === 'rdv1') { cur = null; view = 'home'; } return render(); }
   if (t.id === 'imprimer') return imprimer();
   if (t.id === 'pdf') return creerPdf();
-  if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = 0; view = 'form'; return render(); }
+  if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = cur.envoye ? S.findIndex(x => x.w === 'bureau') : 0; view = 'form'; return render(); }
   if (t.id === 'home') { view = 'home'; return render(); }
   if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
   if (t.id === 'next' && step < S.length - 1) { step++; return render(); }
