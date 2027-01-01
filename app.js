@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 14;
+const VERSION_APPLI = 15;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -166,7 +166,7 @@ async function creerPdf() {
     if (cur !== 'rdv1' && cur.id && online() && cle) {
       voile.textContent = 'Rangement de la copie dans le dossier du bien…';
       try { const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = ko; fr.readAsDataURL(blob); });
-        await appeler('rapport', { id: cur.id, nom, data: b64 }); copie = 'Copie rangée dans le dossier Drive du bien (elle remplace la précédente).'; }
+        await appeler('rapport', { id: cur.id, nom, data: b64, annee: (cur.v.date_estim || cur.v.date_visite || new Date().toISOString()).slice(0, 4) }); copie = 'Copie rangée dans le dossier du bien et dans « Estimations ' + (cur.v.date_estim || cur.v.date_visite || new Date().toISOString()).slice(0, 4) + ' » du Drive partagé (elle remplace la précédente).'; }
       catch (x) { copie = "La copie n'a pas pu être rangée dans Drive."; }
     } else if (cur !== 'rdv1') copie = 'Pas de réseau : aucune copie dans Drive cette fois.';
     voile.innerHTML = '<div><div style="font-size:20px;margin-bottom:10px">PDF prêt ✓</div>' + (copie ? '<div style="font-size:13px;font-weight:500;margin-bottom:18px">' + esc(copie) + '</div>' : '') +
