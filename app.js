@@ -100,7 +100,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 21;
+const VERSION_APPLI = 22;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -361,7 +361,7 @@ function header() {
   if (view === 'form') {
     h += '<div class="steps">' + S.map((s, i) => '<button data-go="' + i + '" class="' + (i < step ? 'done' : i === step ? 'cur' : '') + '" aria-label="' + esc(s.t) + '"></button>').join('') + '</div>';
     const s = S[step];
-    h += '<div class="stitle"><b>' + esc(s.t) + '</b><span>' + (step + 1) + ' / ' + S.length + ' · ' + (s.w === 'visite' ? 'pendant la visite' : 'au bureau') + '</span></div>';
+    h += '<button type="button" class="quitter" id="quitter">← Mes visites</button><div class="stitle"><b>' + esc(s.t) + '</b><span>' + (step + 1) + ' / ' + S.length + ' · ' + (s.w === 'visite' ? 'pendant la visite' : 'au bureau') + '</span></div>';
   }
   return h + '</header>';
 }
@@ -471,6 +471,13 @@ async function chargerCarte() {
   if (cur.carte && cur.carte.lat === v.lat && cur.carte.lng === v.lng) return;
   try { const r = await appeler('carte', { lat: v.lat, lng: v.lng }); if (r.data) { cur.carte = { lat: v.lat, lng: v.lng, data: r.data }; await garder(cur); } } catch (e) {}
 }
+async function quitterFiche() {
+  if (cur && cur.status === 'd' && !OBLIGATOIRES.some(o => !String(cur.v[o.k] || '').trim())) {
+    cur.etape = step; cur.status = 'w'; await garder(cur); view = 'home'; render(); envoyerTout(); return;
+  }
+  if (cur) { cur.etape = step; await garder(cur); }
+  view = 'home'; render();
+}
 function login() {
   return '<div class="login"><img src="logo.png" alt="Viabilis Immo"><h1>Fiche de visite</h1><p>Ouvrez le lien personnel reçu de Martin sur ce téléphone, ou collez-le ici.</p>' +
     '<textarea id="lien" placeholder="Votre lien personnel"></textarea><button class="big" id="valider">Valider</button></div>';
@@ -523,7 +530,8 @@ document.addEventListener('click', async e => {
   if (t.id === 'pdf') return creerPdf();
   if (t.dataset.open) { cur = dossiers.find(d => d.id === t.dataset.open); step = cur.etape != null ? cur.etape : (cur.envoye ? S.findIndex(x => x.w === 'bureau') : 0); view = 'form'; return render(); }
   if (t.id === 'home') { view = 'home'; return render(); }
-  if (t.id === 'prev') { if (step === 0) view = 'home'; else step--; return render(); }
+  if (t.id === 'quitter' || (t.id === 'prev' && step === 0)) return quitterFiche();
+  if (t.id === 'prev') { step--; return render(); }
   if (t.id === 'next' && step < S.length - 1) { step++; return render(); }
   if (t.id === 'enregistrer') {
     const manque = OBLIGATOIRES.filter(o => !String(cur.v[o.k] || '').trim());
