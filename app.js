@@ -64,6 +64,8 @@ const S = [
   {k:'travaux',l:'Travaux faits et à faire (bien et copropriété)',ty:'area'}]},
  {t:'Le propriétaire',w:'visite',q:[
   {k:'prix_proprio',l:'Prix espéré par le propriétaire',ty:'num',u:'€',s:'Valeur donnée « à chaud », sans engagement.'},
+  {ty:'row',q:[{k:'prix_achat',l:"Prix d'achat",ty:'num',u:'€',rap:1},{k:'annee_achat',l:"Année d'achat",ty:'num'}]},
+  {k:'travaux_montant',l:"Travaux importants depuis l'achat (montant)",ty:'num',u:'€',s:"Donnée factuelle, confidentielle : elle sert au 3e point de contrôle du rapport. Vide = non communiqué."},
   {k:'motivation',l:'Motivation de la vente',ty:'chips',o:["Achat d'un autre bien",'Succession','Séparation','Mutation','Investissement','Autre']},
   {k:'delai_proprio',l:'Délai souhaité',ty:'chips',o:['Urgent','3 à 6 mois','Pas pressé']},
   {k:'agences',l:'Autres agences contactées',ty:'text'},
@@ -78,7 +80,10 @@ const S = [
   {ty:'row',q:[{k:'rdt_min',l:'Rendement brut min',ty:'num',u:'%'},{k:'rdt_max',l:'Rendement brut max',ty:'num',u:'%'}]},
   {ty:'rdt'},
   {k:'achat_on',l:'Afficher le contrôle par la capacité d\'achat ?',ty:'chips',o:['Oui','Non'],rap:1,s:"Mensualité d'un acquéreur au prix affiché et revenu nécessaire."},
-  {ty:'row',q:[{k:'achat_apport',l:'Apport de l\'acquéreur',ty:'num',u:'%',s:'Vide = 20 %'},{k:'achat_taux',l:'Taux du crédit',ty:'num',u:'%',s:'Vide = 3,2 %'}]}]},
+  {ty:'row',q:[{k:'achat_apport',l:'Apport de l\'acquéreur',ty:'num',u:'%',s:'Vide = 20 %'},{k:'achat_taux',l:'Taux du crédit',ty:'num',u:'%',s:'Vide = 3,2 %'}]},
+  {k:'pv_on',l:"Afficher le contrôle par l'évolution depuis l'achat ?",ty:'chips',o:['Oui','Non'],rap:1,s:"Prix d'achat + travaux, augmentés de 2 à 3 % par an. Sans prix d'achat, le rapport indique « non communiqué »."},
+  {ty:'row',q:[{k:'pv_min',l:'Évolution min / an',ty:'num',u:'%',s:'Vide = 2 %'},{k:'pv_max',l:'Évolution max / an',ty:'num',u:'%',s:'Vide = 3 %'}]},
+  {ty:'pv'}]},
  {t:'Le rapport',w:'bureau',q:[
   {ty:'btn',id:'voir',l:'Voir le rapport'},
   {k:'date_estim',l:"Date de l'estimation",ty:'date',rap:1,s:"Vide = date du jour. Le rapport est valable 3 mois."},
@@ -94,7 +99,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 18;
+const VERSION_APPLI = 19;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -364,6 +369,7 @@ function field(q) {
   if (q.ty === 'row') return '<div class="row">' + q.q.map(field).join('') + '</div>';
   if (q.ty === 'refs') return refs();
   if (q.ty === 'rdt') return rdt();
+  if (q.ty === 'pv') return pv();
   if (q.ty === 'note') return '<div class="info">' + esc(q.l) + '</div>';
   if (q.ty === 'btn') return '<button type="button" class="big alt" id="' + q.id + '">' + esc(q.l) + '</button>';
   const tag = (OBLIGATOIRES.some(o => o.k === q.k) ? ' <span style="color:var(--red)">*</span>' : '') + (q.rap ? '<span class="tag">rapport</span>' : '');
@@ -407,6 +413,11 @@ function refs() {
 function rdt() {
   const v = cur.v, lo = num(v.loyer_min) * 12 / (num(v.rdt_max) / 100), hi = num(v.loyer_max) * 12 / (num(v.rdt_min) / 100);
   return '<div class="res alt" id="rdt"><span>VALEUR PAR LE RENDEMENT</span><b>' + fmt(lo) + ' – ' + fmt(hi) + ' €</b></div>';
+}
+function pv() {
+  const v = cur.v, pa = num(v.prix_achat), an = parseInt(v.annee_achat, 10), base = pa + (num(v.travaux_montant) || 0);
+  const n = Math.max(0, +(v.date_estim || new Date().toISOString()).slice(0, 4) - an), lo = base * Math.pow(1 + (num(v.pv_min) || 2) / 100, n), hi = base * Math.pow(1 + (num(v.pv_max) || 3) / 100, n);
+  return '<div class="res alt" id="pv"><span>VALEUR PAR L\'ÉVOLUTION DEPUIS L\'ACHAT</span><b>' + (pa > 0 && isFinite(an) ? fmt(lo) + ' – ' + fmt(hi) + ' €' : 'Prix ou année d\'achat non communiqué') + '</b></div>';
 }
 function login() {
   return '<div class="login"><img src="logo.png" alt="Viabilis Immo"><h1>Fiche de visite</h1><p>Ouvrez le lien personnel reçu de Martin sur ce téléphone, ou collez-le ici.</p>' +
@@ -491,7 +502,7 @@ function alertBox(m) { const l = document.querySelector('.login'); if (!l) retur
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.sim) { sim[t.dataset.sim] = t.value; document.getElementById('simres').outerHTML = simHtml(); return; }
-  if (t.dataset.k) { cur.v[t.dataset.k] = t.value; modifie(); if (/^(loyer|rdt)_/.test(t.dataset.k)) { const el = document.getElementById('rdt'); if (el) el.outerHTML = rdt(); } return; }
+  if (t.dataset.k) { cur.v[t.dataset.k] = t.value; modifie(); if (/^(loyer|rdt)_/.test(t.dataset.k)) { const el = document.getElementById('rdt'); if (el) el.outerHTML = rdt(); } if (/^(pv_|prix_achat|annee_achat|travaux_montant|date_estim)/.test(t.dataset.k)) { const el = document.getElementById('pv'); if (el) el.outerHTML = pv(); } return; }
   if (t.dataset.r != null) {
     const i = +t.dataset.r, r = cur.v.refs[i]; r[t.dataset.f] = t.value; modifie();
     const m = num(r.prix) / num(r.surf); t.closest('.card').querySelector('.n em').textContent = isFinite(m) && m > 0 ? fmt(m) + ' €/m²' : '';

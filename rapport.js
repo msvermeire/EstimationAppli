@@ -10,6 +10,33 @@ const BAREME_VENTE = [[7500, 4.56], [17500, 2.85], [30000, 2.28], [45495, 1.71],
 function honorairesVente(p) { let h = 0, bas = 0; for (const [haut, t] of BAREME_VENTE) { if (p > bas) h += (Math.min(p, haut) - bas) * t / 100; bas = haut; } return h; }
 // Capacité d'achat : prix affiché, apport en % du prix, droits 12,5 % avec abattement (200 000 € si prix <= 600 000 €), notaire au barème + TVA + 1 300 €, crédit 2 % + 500 €
 function capacite(V) { const prix = num(V.v_presentation) || 0, taux = num(V.achat_taux) || 3.2, duree = num(V.achat_duree) || 25, apportPct = num(V.achat_apport) || 20; if (!prix) return { mensualite: 0 }; const droits = Math.max(0, prix - (prix <= 600000 ? 200000 : 0)) * 0.125, notaire = honorairesVente(prix) * 1.21 + 1300; let emprunt = Math.max(0, prix + droits + notaire - prix * apportPct / 100); emprunt += emprunt * 0.02 + 500; const i = taux / 100 / 12, n = duree * 12, m = i ? emprunt * i / (1 - Math.pow(1 + i, -n)) : emprunt / n; return { mensualite: m, revenu: m * 3, taux: String(taux).replace('.', ','), duree, apportPct }; }
+// Points de contrôle : rendement locatif, capacité d'achat, évolution depuis l'achat (prix d'achat + travaux, 2 à 3 % par an)
+function statut(v, a, b) {
+  if (!(isFinite(v) && isFinite(a) && isFinite(b) && a > 0)) return { t: 'DONNÉES INCOMPLÈTES', c: '#8A97A1' };
+  return v < a ? { t: 'AU-DESSOUS', c: '#22313F' } : v > b ? { t: 'AU-DESSUS', c: '#22313F' } : { t: 'CONCORDE', c: '#2E7A82' };
+}
+function controles(V, val, dateEstim, rdtBas, rdtHaut, rdtOn, achatOn) {
+  const prixAchat = num(V.prix_achat), annee = parseInt(V.annee_achat, 10), travaux = num(V.travaux_montant) || 0;
+  const pvMin = num(V.pv_min) || 2, pvMax = num(V.pv_max) || 3;
+  const ans = isFinite(annee) ? Math.max(0, +dateEstim.slice(0, 4) - annee) : NaN, base = prixAchat + travaux;
+  const pvOk = prixAchat > 0 && isFinite(ans), pvOn = V.pv_on !== 'Non';
+  const pvBas = base * Math.pow(1 + pvMin / 100, ans), pvHaut = base * Math.pow(1 + pvMax / 100, ans);
+  const rdt = statut(val, rdtBas, rdtHaut), pv = pvOk ? statut(val, pvBas, pvHaut) : { t: 'NON COMMUNIQUÉ', c: '#8A97A1' };
+  let pvConclusion = '';
+  if (pvOk && isFinite(val)) pvConclusion = pv.t === 'CONCORDE' ? 'Cette évolution confirme notre estimation.'
+    : pv.t === 'AU-DESSUS' ? "Notre estimation dépasse cette fourchette : c'est possible si le bien a été acheté sous sa valeur, ou si le quartier a progressé plus vite que la moyenne. Nous en parlons ensemble."
+    : "Notre estimation est sous cette fourchette : c'est possible si le bien a été acheté à un prix élevé pour l'époque, ou si des travaux sont à prévoir. Nous en parlons ensemble.";
+  const liste = [rdtOn && 'rdt', achatOn && 'achat', pvOn && 'pv'].filter(Boolean), numero = {};
+  liste.forEach((k, i) => { numero[k] = i + 1; });
+  const verifies = [rdtOn && rdt, pvOn && pvOk && pv].filter(x => x && x.t !== 'DONNÉES INCOMPLÈTES');
+  const ok = verifies.filter(x => x.t === 'CONCORDE').length, m = verifies.length;
+  let conclusion = '';
+  if (m) conclusion = ok === m ? (m > 1 ? 'Nos ' + m + ' contrôles chiffrés confirment notre estimation.' : 'Notre contrôle chiffré confirme notre estimation.')
+    : ok + ' contrôle' + (ok > 1 ? 's' : '') + ' chiffré' + (ok > 1 ? 's' : '') + ' sur ' + m + (ok > 1 ? ' confirment' : ' confirme') + " notre estimation ; l'écart est expliqué ci-dessus.";
+  const titres = [['', ''], ['NOTRE POINT', 'DE CONTRÔLE'], ['NOS DEUX POINTS', 'DE CONTRÔLE'], ['NOS TROIS POINTS', 'DE CONTRÔLE']][liste.length];
+  return { on: liste.length > 0, num: numero, titre1: titres[0], titre2: titres[1], rdt, pv, pvOn, pvOk, pvBas, pvHaut,
+    pvMin: String(pvMin).replace('.', ','), pvMax: String(pvMax).replace('.', ','), ans, annee, prixAchat, travaux, pvConclusion, conclusion };
+}
 function donnees(V, A, T, P) {
   const dateEstim = V.date_estim || new Date().toISOString().slice(0, 10);
   const refs = (V.refs || []).filter(r => r && (r.adr || r.prix));
@@ -20,11 +47,12 @@ function donnees(V, A, T, P) {
   const achat = capacite(V);
   let rdtConclusion = '';
   if (isFinite(rdtBas) && isFinite(rdtHaut) && isFinite(val)) rdtConclusion = val < rdtBas ? 'Notre estimation se situe sous cette fourchette.' : val > rdtHaut ? 'Notre estimation dépasse cette fourchette, ce qui est courant pour un bien recherché par des acheteurs occupants.' : 'Cette fourchette confirme notre estimation.';
-  return { V, A: A || {}, T: T || [], P: P || {}, refs, dateEstim, validite: plusMois(dateEstim, 3), moyenne: ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : NaN, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn: V.rdt_on !== 'Non', achat, achatOn: V.achat_on !== 'Non' && achat.mensualite > 0,
+  const ctrl = controles(V, val, dateEstim, rdtBas, rdtHaut, V.rdt_on !== 'Non', V.achat_on !== 'Non' && achat.mensualite > 0);
+  return { ctrl, V, A: A || {}, T: T || [], P: P || {}, refs, dateEstim, validite: plusMois(dateEstim, 3), moyenne: ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : NaN, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn: V.rdt_on !== 'Non', achat, achatOn: V.achat_on !== 'Non' && achat.mensualite > 0,
     adresseComplete: [V.adresse, [V.cp, V.commune].filter(Boolean).join(' ')].filter(Boolean).join(', ') };
 }
 const PAGES = {
-  couverture: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  couverture: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: center; padding-top: 52px">
     <img src="logo-grand.png" alt="Viabilis Immo" style="width: 250px; height: auto; display: block">
   </div>
@@ -51,7 +79,7 @@ const PAGES = {
     <div style="font-size: 12px; letter-spacing: 1px">Chaussée d'Alsemberg 127 · 1060 Saint-Gilles</div>
   </div>
 </div>`; },
-  valeur: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  valeur: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -93,7 +121,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 24px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  bien: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  bien: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -114,12 +142,12 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  calcul: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  calcul: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
   </div>
-  <div style="padding: 30px 56px 0; display: flex; flex-direction: column; gap: 13px">
+  <div style="padding: 30px 56px 0; display: flex; flex-direction: column; gap: 18px">
     <div>
       <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">03</div>
       <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">COMMENT NOUS<br><span style="font-weight: 800; color: #D0143C">L'AVONS CALCULÉ</span></h1>
@@ -131,34 +159,47 @@ const PAGES = {
       ${refs.map(r => `<div style="display: grid; grid-template-columns: 2fr 1.2fr 0.8fr 0.6fr 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid #DCE3E8; font-size: 13px"><span style="font-weight: 700">${E(r.adr || "")}</span><span>${eur(r.prix)}</span><span>${r.surf ? E(r.surf) + " m²" : ""}</span><span style="font-weight: 700">${E(r.peb && r.peb !== "?" ? r.peb : "")}</span><span>${eur(num(r.prix) / num(r.surf))}</span></div>`).join("")}
     </div>
     <div style="background: #D0143C; color: #fff; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center"><span style="font-size: 12px; font-weight: 700; letter-spacing: 1.5px">PRIX MOYEN AU M² DANS VOTRE SECTEUR</span><span style="font-size: 26px; font-weight: 800">${eur(moyenne)}</span></div>
-    <div style="display: grid; grid-template-columns: ${rdtOn ? "repeat(2, minmax(0, 1fr))" : "1fr"}; gap: 12px">
+    <div style="display: grid; grid-template-columns: 1fr; gap: 12px">
     <div style="background: #F1F4F6; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px">
       <div style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #2E7A82">VOTRE BIEN PAR RAPPORT À CES RÉFÉRENCES</div>
       <div style="font-size: 13px; line-height: 1.55; color: #34434f">${E(V.positionnement || "")}</div>
-      <div style="font-size: 11px; line-height: 1.45; color: #4a5964">Nous avons le détail de chaque référence (photos, date, source) : demandez-le-nous.</div>
+      <div style="font-size: 11px; line-height: 1.45; color: #4a5964">Nous avons le détail de chaque référence (photos, date, source) : demandez-le-nous. Nous vérifions ensuite ce prix par nos points de contrôle, page suivante.</div>
     </div>
-    ${rdtOn ? `<div style="border: 2px solid #2E7A82; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
-      <div style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #2E7A82">CONTRÔLE PAR LE RENDEMENT LOCATIF</div>
-      <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 6px"><span>Loyer estimé</span><span style="font-weight: 700">${eur(V.loyer_min)} à ${eur(V.loyer_max)}/mois</span></div>
-      <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 6px"><span>Rendement brut du secteur</span><span style="font-weight: 700">${E(V.rdt_min || "—")} à ${E(V.rdt_max || "—")} %</span></div>
-      <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px"><span>Valeur indiquée</span><span style="font-weight: 800; color: #D0143C">${eur(rdtBas)} à ${eur(rdtHaut)}</span></div>
-      <div style="font-size: 10px; line-height: 1.4; color: #4a5964">Loyer annuel ÷ rendement. Rendement brut : avant charges, précompte et vide locatif. ${E(rdtConclusion)}</div>
-    </div>` : ""}
     </div>
-    ${achatOn ? `<div style="border-left: 4px solid #22313F; background: #F1F4F6; padding: 10px 16px; display: flex; flex-direction: column; gap: 4px"><div style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #22313F">CONTRÔLE PAR LA CAPACITÉ D'ACHAT</div><div style="font-size: 12px; line-height: 1.45; color: #34434f">Au prix affiché de <b>${eur(V.v_presentation)}</b>, un acquéreur avec ${E(achat.apportPct)} % d'apport rembourserait environ <b>${eur(achat.mensualite)}/mois</b> sur ${E(achat.duree)} ans à ${E(achat.taux)} %, soit un revenu net d'environ <b>${eur(achat.revenu)}/mois</b> (mensualité au tiers du revenu, frais d'achat compris, abattement bruxellois appliqué).</div></div>` : ""}
   </div>
   <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 03</div>
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  choisir: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  controles: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
+    <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
+    <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
+  </div>
+  <div style="padding: 30px 56px 0; display: flex; flex-direction: column; gap: 11px">
+    <div>
+      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">04</div>
+      <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">${ctrl.titre1}<br><span style="font-weight: 800; color: #D0143C">${ctrl.titre2}</span></h1>
+    </div>
+    <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #34434f">Notre estimation repose d'abord sur les ventes comparables de la page précédente. Nous la vérifions ensuite sous d'autres angles, indépendants les uns des autres. Ces contrôles ne fixent pas le prix : ils confirment qu'il est réaliste.</p>
+    <div style="background: #D0143C; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center"><span style="font-size: 12px; font-weight: 700; letter-spacing: 1.5px">NOTRE ESTIMATION</span><span style="font-size: 24px; font-weight: 800">${eur(V.v_marche)}</span></div>
+    ${rdtOn ? `<div style="border: 1.5px solid #DCE3E8; padding: 13px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 22px"><div style="display: flex; flex-direction: column; gap: 7px"><div style="display: flex; align-items: center; gap: 10px"><div style="width: 28px; height: 28px; border-radius: 50%; background: #2E7A82; color: #fff; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none">${ctrl.num.rdt}</div><div style="font-size: 12px; font-weight: 800; letter-spacing: 1px">LE RENDEMENT LOCATIF</div></div><div style="font-size: 12.5px; font-weight: 600; color: #22313F">Que paierait un investisseur, au vu des loyers du quartier ?</div><div style="font-size: 11.5px; line-height: 1.5; color: #34434f">Loyer annuel divisé par le rendement brut du secteur (avant charges, précompte et vide locatif). ${E(rdtConclusion)}</div></div><div style="display: flex; flex-direction: column; gap: 6px"><div style="align-self: flex-end; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; padding: 4px 10px; color: #fff; background: ${ctrl.rdt.c}">${ctrl.rdt.t}</div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Loyer estimé</span><span style="font-weight: 700; color: #22313F; text-align: right">${eur(V.loyer_min)} à ${eur(V.loyer_max)}/mois</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Rendement brut du secteur</span><span style="font-weight: 700; color: #22313F; text-align: right">${E(V.rdt_min || "—")} à ${E(V.rdt_max || "—")} %</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Valeur indiquée</span><span style="font-weight: 800; color: #D0143C; text-align: right">${eur(rdtBas)} à ${eur(rdtHaut)}</span></div></div></div>` : ""}
+    ${achatOn ? `<div style="border: 1.5px solid #DCE3E8; padding: 13px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 22px"><div style="display: flex; flex-direction: column; gap: 7px"><div style="display: flex; align-items: center; gap: 10px"><div style="width: 28px; height: 28px; border-radius: 50%; background: #22313F; color: #fff; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none">${ctrl.num.achat}</div><div style="font-size: 12px; font-weight: 800; letter-spacing: 1px">LA CAPACITÉ D'ACHAT</div></div><div style="font-size: 12.5px; font-weight: 600; color: #22313F">Un acheteur peut-il financer ce prix ?</div><div style="font-size: 11.5px; line-height: 1.5; color: #34434f">Mensualité sur ${E(achat.duree)} ans à ${E(achat.taux)} % avec ${E(achat.apportPct)} % d'apport, frais d'achat compris, abattement bruxellois appliqué s'il est possible. Une banque limite en général la mensualité au tiers du revenu net. C'est un repère : il vérifie que le prix affiché reste accessible aux acheteurs du secteur.</div></div><div style="display: flex; flex-direction: column; gap: 6px"><div style="align-self: flex-end; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; padding: 4px 10px; color: #22313F; background: #E3E9ED">REPÈRE</div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Prix affiché conseillé</span><span style="font-weight: 700; color: #22313F; text-align: right">${eur(V.v_presentation)}</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Mensualité estimée</span><span style="font-weight: 700; color: #22313F; text-align: right">${eur(achat.mensualite)}/mois</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Revenu net nécessaire</span><span style="font-weight: 800; color: #D0143C; text-align: right">${eur(achat.revenu)}/mois</span></div></div></div>` : ""}
+    ${ctrl.pvOn ? `<div style="border: 1.5px solid #DCE3E8; padding: 13px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 22px"><div style="display: flex; flex-direction: column; gap: 7px"><div style="display: flex; align-items: center; gap: 10px"><div style="width: 28px; height: 28px; border-radius: 50%; background: #D0143C; color: #fff; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none">${ctrl.num.pv}</div><div style="font-size: 12px; font-weight: 800; letter-spacing: 1px">L'ÉVOLUTION DEPUIS L'ACHAT</div></div><div style="font-size: 12.5px; font-weight: 600; color: #22313F">Que donne votre prix d'achat, augmenté de l'évolution du marché ?</div><div style="font-size: 11.5px; line-height: 1.5; color: #34434f">${ctrl.pvOk ? `Prix d'achat et travaux, augmentés de ${E(ctrl.pvMin)} à ${E(ctrl.pvMax)} % par an pendant ${ctrl.ans} an${ctrl.ans > 1 ? "s" : ""}. Le marché n'évolue pas de façon régulière : c'est une fourchette, plus large quand l'achat est ancien. ${E(ctrl.pvConclusion)}` : `Votre prix d'achat ne nous a pas été communiqué. C'est une donnée factuelle, comme les ventes du quartier : avec lui, nous pourrions vérifier notre estimation sous un angle de plus.`}</div></div><div style="display: flex; flex-direction: column; gap: 6px"><div style="align-self: flex-end; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; padding: 4px 10px; color: #fff; background: ${ctrl.pv.c}">${ctrl.pv.t}</div>${ctrl.pvOk ? `<div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Prix d'achat (${E(ctrl.annee)})</span><span style="font-weight: 700; color: #22313F; text-align: right">${eur(ctrl.prixAchat)}</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Travaux déclarés</span><span style="font-weight: 700; color: #22313F; text-align: right">${ctrl.travaux > 0 ? eur(ctrl.travaux) : "—"}</span></div><div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px"><span>Valeur indiquée</span><span style="font-weight: 800; color: #D0143C; text-align: right">${eur(ctrl.pvBas)} à ${eur(ctrl.pvHaut)}</span></div>` : `<div style="font-size: 12px; color: #4a5964; border-bottom: 1px solid #DCE3E8; padding-bottom: 5px">Non communiqué</div>`}</div></div>` : ""}
+    ${ctrl.conclusion ? `<div style="background: #22313F; color: #fff; padding: 12px 20px; font-size: 12.5px; line-height: 1.45"><b>${E(ctrl.conclusion)}</b> La comparaison avec les ventes récentes reste la base de notre estimation ; les contrôles servent à la vérifier.</div>` : ""}
+  </div>
+  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 04</div>
+  <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
+  <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
+</div>`; },
+  choisir: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
   </div>
   <div style="padding: 34px 56px 0; display: flex; flex-direction: column; gap: 22px">
     <div>
-      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">04</div>
+      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">${ctrl.on ? "05" : "04"}</div>
       <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">L'ESTIMATION,<br><span style="font-weight: 800; color: #D0143C">PAS LE SEUL CRITÈRE</span></h1>
     </div>
     <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #34434f">Une estimation fixe un point de départ. Mais ce n'est pas elle qui vend votre bien, et ce n'est pas elle qui devrait décider de votre agence.</p>
@@ -169,18 +210,18 @@ const PAGES = {
     </div>
     <div style="display: flex; gap: 18px; align-items: center"><div style="font-family: Caveat, cursive; font-size: 30px; color: #D0143C; line-height: 1; flex: none">Notre conseil</div><div style="font-size: 13px; line-height: 1.5; color: #34434f">Choisissez l'agence qui explique clairement sa méthode et s'engage sur un plan d'action, pas celle qui annonce le chiffre le plus flatteur.</div></div>
   </div>
-  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 04</div>
+  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · ${ctrl.on ? "05" : "04"}</div>
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  agence: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  agence: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
   </div>
   <div style="padding: 34px 56px 0; display: flex; flex-direction: column; gap: 22px">
     <div>
-      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">05</div>
+      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">${ctrl.on ? "06" : "05"}</div>
       <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">QUI<br><span style="font-weight: 800; color: #D0143C">SOMMES-NOUS ?</span></h1>
     </div>
     <div style="display: grid; grid-template-columns: 1.1fr 1fr; gap: 20px; align-items: center">
@@ -197,18 +238,18 @@ const PAGES = {
     </div>
     <div style="background: #D0143C; color: #fff; padding: 16px 22px; display: flex; gap: 18px; align-items: center"><div style="font-size: 12px; font-weight: 700; letter-spacing: 1.5px; flex: none">NOS VALEURS</div><div style="font-size: 14px; font-weight: 600">Proactivité · Dynamisme · Communication · Transparence</div></div>
   </div>
-  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 05</div>
+  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · ${ctrl.on ? "06" : "05"}</div>
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  vendre: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  vendre: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
   </div>
   <div style="padding: 34px 56px 0; display: flex; flex-direction: column; gap: 22px">
     <div>
-      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">06</div>
+      <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">${ctrl.on ? "07" : "06"}</div>
       <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">ET SI NOUS VENDIONS<br><span style="font-weight: 800; color: #D0143C">VOTRE BIEN ENSEMBLE ?</span></h1>
     </div>
     <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #34434f">Vous connaissez maintenant la valeur de votre bien et la façon dont nous l'avons établie. Voici comment nous le vendrions.</p>
@@ -228,11 +269,11 @@ const PAGES = {
       <div style="font-size: 12px; line-height: 1.6; text-align: right; color: #4a5964">Estimation établie le ${dateFr(dateEstim)} :<br>une opinion professionnelle, sans garantie de prix ni de délai.</div>
     </div>
   </div>
-  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 06</div>
+  <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · ${ctrl.on ? "07" : "06"}</div>
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  methode: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  methode: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 112px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION · ÉTAPE 1</div>
@@ -275,6 +316,7 @@ const PAGES = {
           <div style="display: flex; gap: 10px; align-items: flex-start"><span style="width: 14px; height: 14px; border: 1.5px solid #ffffff; flex: none; margin-top: 1px"></span>Les atouts de votre bien</div>
           <div style="display: flex; gap: 10px; align-items: flex-start"><span style="width: 14px; height: 14px; border: 1.5px solid #ffffff; flex: none; margin-top: 1px"></span>Les points qui peuvent peser sur le prix</div>
           <div style="display: flex; gap: 10px; align-items: flex-start"><span style="width: 14px; height: 14px; border: 1.5px solid #ffffff; flex: none; margin-top: 1px"></span>Les documents à rassembler (PEB, titre, copropriété…)</div>
+          <div style="display: flex; gap: 10px; align-items: flex-start"><span style="width: 14px; height: 14px; border: 1.5px solid #ffffff; flex: none; margin-top: 1px"></span>Votre prix d'achat, son année et les travaux réalisés</div>
         </div>
       </div>
       <div style="background: #2E7A82; color: #ffffff; padding: 22px 22px 20px">
@@ -284,7 +326,7 @@ const PAGES = {
     </div>
 
     <div style="border-top: 2px solid #22313F; padding-top: 16px; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px">
-      <div style="font-size: 13px; line-height: 1.55; color: #34434f; max-width: 470px">Les autres méthodes (coût de reconstruction, revenus locatifs) servent de contrôle pour certains biens. Nous vous dirons lesquelles nous avons retenues, et pourquoi.</div>
+      <div style="font-size: 13px; line-height: 1.55; color: #34434f; max-width: 470px">Nous vérifions ensuite ce prix par trois contrôles : le rendement locatif, la capacité d'achat d'un acquéreur et l'évolution depuis votre achat. Votre prix d'achat est une donnée factuelle, comme les ventes du quartier : il nous aide à confirmer que le prix est réaliste. Il reste confidentiel.</div>
       <div style="font-size: 12px; font-weight: 700; letter-spacing: 1px; color: #D0143C; text-align: right">SUITE AU VERSO →</div>
     </div>
   </div>
@@ -293,7 +335,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  invitation: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  invitation: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, ctrl, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 112px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION · ÉTAPE 2</div>
@@ -347,7 +389,7 @@ const PAGES = {
 </div>`; },
 };
 return {
-  rapport: (V, A, T, P) => { const d = donnees(V, A, T, P); return ['couverture', 'valeur', 'bien', 'calcul', 'choisir', 'agence', 'vendre'].map(k => PAGES[k](d)); },
+  rapport: (V, A, T, P) => { const d = donnees(V, A, T, P); return ['couverture', 'valeur', 'bien', 'calcul', d.ctrl.on && 'controles', 'choisir', 'agence', 'vendre'].filter(Boolean).map(k => PAGES[k](d)); },
   premierRdv: () => { const d = donnees({}, {}, [], {}); return ['methode', 'invitation'].map(k => PAGES[k](d)); }
 };
 })();
