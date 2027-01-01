@@ -92,7 +92,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 10;
+const VERSION_APPLI = 11;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
@@ -301,7 +301,7 @@ function login() {
     '<textarea id="lien" placeholder="Votre lien personnel"></textarea><button class="big" id="valider">Valider</button></div>';
 }
 function home() {
-  const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉ'], a: ['d', 'ARCHIVÉE'] };
+  const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉE'], a: ['d', 'ARCHIVÉE'] };
   let h = header() + '<main><div class="hero"><h1>Fiche de visite</h1><p>' + (etat && etat.moi ? 'Bonjour ' + esc(etat.moi.split(' ')[0]) + '. ' : '') + 'Remplissez la fiche pendant la visite, même sans réseau. Elle est gardée sur ce téléphone et envoyée dès que la connexion revient.</p></div>';
   if (erreurEnvoi) h += '<div class="err">' + esc(erreurEnvoi) + '</div>';
   h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
@@ -317,7 +317,7 @@ function form() {
 }
 function done() {
   const w = cur.status !== 's';
-  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : 'Envoyé') + '</h2><p>' +
+  return header() + '<main><div class="done"><div class="ic" style="background:' + (w ? '#e5a000' : 'var(--teal)') + '">' + (w ? '⏳' : '✓') + '</div><h2>' + (w ? (online() ? 'Envoi en cours…' : 'En attente de réseau') : 'Fiche envoyée') + '</h2><p>' +
     (w ? (online() ? 'La fiche et ses photos partent vers le bureau.' : "Pas de connexion pour l'instant. La fiche est gardée sur ce téléphone et partira toute seule dès que le réseau revient.") : 'La fiche est bien arrivée au bureau.') +
     '</p>' + (erreurEnvoi ? '<div class="err">' + esc(erreurEnvoi) + '</div>' : '') + '<button class="big alt" id="voir">Voir le rapport</button><button class="big" id="home">Retour à mes visites</button></div></main>';
 }
