@@ -144,8 +144,8 @@ function imprimer() {
 /* ---------- Envoi des fiches en attente ---------- */
 async function envoyerTout() {
   if (envoiEnCours || !online() || !cle) return;
-  const aEnvoyer = dossiers.filter(d => d.status === 'w');
-  if (!aEnvoyer.length) return;
+  const aEnvoyer = dossiers.filter(d => d.status === 'w'), aSignaler = dossiers.filter(d => d.archSignal != null);
+  if (!aEnvoyer.length && !aSignaler.length) return;
   envoiEnCours = true; erreurEnvoi = '';
   try {
     for (const d of aEnvoyer) {
@@ -160,6 +160,7 @@ async function envoyerTout() {
       await appeler('envoyer', { id: d.id, v: d.v, fichiers: d.fichiers });
       d.status = 's'; d.envoye = new Date().toISOString(); await garder(d);
     }
+    for (const d of aSignaler) { await appeler('archiver', { id: d.id, archive: d.archSignal }); delete d.archSignal; await garder(d); }
   } catch (e) { erreurEnvoi = e.metier ? e.message : 'Réseau trop faible : nouvel essai dans une minute.'; }
   envoiEnCours = false;
   if (view === 'home' || view === 'done') render();
@@ -189,7 +190,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.ch
 const fmt = n => isFinite(n) && n > 0 ? Math.round(n).toLocaleString('fr-BE') : '—';
 const num = v => parseFloat(String(v || '').replace(',', '.'));
 function flash() { const el = document.querySelector('.saved'); if (!el) return; el.textContent = 'Enregistré sur ce téléphone ✓'; clearTimeout(ft); ft = setTimeout(() => { el.textContent = ''; }, 1500); }
-function modifie() { if (cur.status === 's' || cur.status === 'w') cur.status = 'd'; cur.modifie = new Date().toISOString(); garder(cur).then(flash); }
+function modifie() { if (cur.status === 's' || cur.status === 'w') cur.status = 'd'; if (cur.status === 'a') { cur.status = 'd'; if (cur.envoye) cur.archSignal = false; } cur.modifie = new Date().toISOString(); garder(cur).then(flash); }
 const agents = () => (etat && etat.agents && etat.agents.length) ? etat.agents : (etat && etat.moi ? [etat.moi] : []);
 
 async function nouveau() {
@@ -262,19 +263,19 @@ function login() {
     '<textarea id="lien" placeholder="Votre lien personnel"></textarea><button class="big" id="valider">Valider</button></div>';
 }
 function home() {
-  const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉ'] };
+  const ttl = { d: ['d', 'BROUILLON'], w: ['w', "EN ATTENTE D'ENVOI"], s: ['s', 'ENVOYÉ'], a: ['d', 'ARCHIVÉE'] };
   let h = header() + '<main><div class="hero"><h1>Fiche de visite</h1><p>' + (etat && etat.moi ? 'Bonjour ' + esc(etat.moi.split(' ')[0]) + '. ' : '') + 'Remplissez la fiche pendant la visite, même sans réseau. Elle est gardée sur ce téléphone et envoyée dès que la connexion revient.</p></div>';
   if (erreurEnvoi) h += '<div class="err">' + esc(erreurEnvoi) + '</div>';
   h += '<button class="big" id="new">+ Nouvelle visite</button><button class="big alt" id="rdv1">Documents du 1er rendez-vous</button><div class="list"><h2>MES VISITES</h2>';
   if (!dossiers.length) h += '<div class="empty">Aucune visite pour l\'instant.</div>';
-  dossiers.forEach(d => {
+  dossiers.filter(d => d.status !== 'a').concat(dossiers.filter(d => d.status === 'a')).forEach(d => {
     const v = d.v, st = ttl[d.status];
-    h += '<div class="item" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
+    h += '<div class="item' + (d.status === 'a' ? ' archive' : '') + '" data-open="' + d.id + '"><div><b>' + esc(v.adresse || 'Adresse à compléter') + '</b><span>' + esc([v.nom, v.agent, v.date_visite].filter(Boolean).join(' · ')) + '</span></div><span class="st ' + st[0] + '">' + st[1] + '</span></div>';
   });
   return h + '</div><p class="note">Les fiches restent aussi sur ce téléphone. Une fiche envoyée peut être corrigée puis renvoyée : elle remplace la précédente.</p></main>';
 }
 function form() {
-  return header() + '<main>' + S[step].q.map(field).join('') + '<button class="del" id="del">Supprimer cette visite de ce téléphone</button></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Envoyer' : 'Suivant →') + '</button></footer>';
+  return header() + '<main>' + S[step].q.map(field).join('') + '<div class="actions">' + (cur.status === 'a' ? '<button class="del" id="restaurer">Restaurer cette visite</button>' : '<button class="del" id="archiver">Archiver cette visite</button>') + (etat && etat.admin ? '<button class="del rouge" id="del">Supprimer définitivement</button>' : '') + '</div></main><div class="saved"></div><footer><button class="b1" id="prev">' + (step === 0 ? 'Mes visites' : '← Précédent') + '</button><button class="b2" id="next">' + (step === S.length - 1 ? 'Envoyer' : 'Suivant →') + '</button></footer>';
 }
 function done() {
   const w = cur.status !== 's';
@@ -305,7 +306,18 @@ document.addEventListener('click', async e => {
     if (step < S.length - 1) { step++; return render(); }
     cur.status = 'w'; await garder(cur); view = 'done'; render(); await envoyerTout(); return;
   }
-  if (t.id === 'del') { if (!confirm('Supprimer cette visite de ce téléphone ?')) return; dossiers = dossiers.filter(d => d !== cur); await effacer(cur.id); view = 'home'; return render(); }
+  if (t.id === 'archiver' || t.id === 'restaurer') {
+    const a = t.id === 'archiver';
+    if (a) { cur.avant = cur.status; cur.status = 'a'; } else cur.status = cur.avant && cur.avant !== 'a' ? cur.avant : 'd';
+    if (cur.envoye) cur.archSignal = a;
+    await garder(cur); view = 'home'; render(); envoyerTout(); return;
+  }
+  if (t.id === 'del') {
+    if (!online()) { alert('Il faut du réseau pour supprimer définitivement une fiche.'); return; }
+    if (!confirm('Supprimer définitivement cette visite ? Elle sera effacée de ce téléphone et du classeur, et ses photos iront à la corbeille Drive.')) return;
+    try { await appeler('supprimer', { id: cur.id }); } catch (x) { alert(x.message || 'La suppression a échoué.'); return; }
+    dossiers = dossiers.filter(d => d !== cur); await effacer(cur.id); view = 'home'; return render();
+  }
   if (t.dataset.go != null) { step = +t.dataset.go; return render(); }
   const majBoutons = (val) => t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.o === val));
   if (t.dataset.c) { const k = t.dataset.c, o = t.dataset.o; cur.v[k] = cur.v[k] === o ? '' : o; modifie(); return majBoutons(cur.v[k]); }
