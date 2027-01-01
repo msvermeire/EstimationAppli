@@ -6,6 +6,10 @@ const num = v => parseFloat(String(v == null ? '' : v).replace(',', '.'));
 const eur = n => { n = num(n); return isFinite(n) && n > 0 ? Math.round(n).toLocaleString('fr-BE').replace(/[\u202f\u00a0.]/g, '\u00a0') + '\u00a0€' : '—'; };
 const dateFr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '—';
 function plusMois(d, n) { const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + n); return x.toISOString().slice(0, 10); }
+const BAREME_VENTE = [[7500, 4.56], [17500, 2.85], [30000, 2.28], [45495, 1.71], [64095, 1.14], [250095, 0.57], [Infinity, 0.057]];
+function honorairesVente(p) { let h = 0, bas = 0; for (const [haut, t] of BAREME_VENTE) { if (p > bas) h += (Math.min(p, haut) - bas) * t / 100; bas = haut; } return h; }
+// Capacité d'achat : prix affiché, apport en % du prix, droits 12,5 % avec abattement (200 000 € si prix <= 600 000 €), notaire au barème + TVA + 1 300 €, crédit 2 % + 500 €
+function capacite(V) { const prix = num(V.v_presentation) || 0, taux = num(V.achat_taux) || 3.2, duree = num(V.achat_duree) || 25, apportPct = num(V.achat_apport) || 20; if (!prix) return { mensualite: 0 }; const droits = Math.max(0, prix - (prix <= 600000 ? 200000 : 0)) * 0.125, notaire = honorairesVente(prix) * 1.21 + 1300; let emprunt = Math.max(0, prix + droits + notaire - prix * apportPct / 100); emprunt += emprunt * 0.02 + 500; const i = taux / 100 / 12, n = duree * 12, m = i ? emprunt * i / (1 - Math.pow(1 + i, -n)) : emprunt / n; return { mensualite: m, revenu: m * 3, taux: String(taux).replace('.', ','), duree, apportPct }; }
 function donnees(V, A, T, P) {
   const dateEstim = V.date_estim || new Date().toISOString().slice(0, 10);
   const refs = (V.refs || []).filter(r => r && (r.adr || r.prix));
@@ -13,13 +17,14 @@ function donnees(V, A, T, P) {
   const bas = num(V.v_rapide), haut = num(V.v_coeur), val = num(V.v_marche);
   const repere = isFinite(bas) && isFinite(haut) && isFinite(val) && haut > bas ? Math.max(18, Math.min(82, 18 + (val - bas) / (haut - bas) * 64)) : 50;
   const rdtBas = num(V.loyer_min) * 12 / (num(V.rdt_max) / 100), rdtHaut = num(V.loyer_max) * 12 / (num(V.rdt_min) / 100);
+  const achat = capacite(V);
   let rdtConclusion = '';
   if (isFinite(rdtBas) && isFinite(rdtHaut) && isFinite(val)) rdtConclusion = val < rdtBas ? 'Notre estimation se situe sous cette fourchette.' : val > rdtHaut ? 'Notre estimation dépasse cette fourchette, ce qui est courant pour un bien recherché par des acheteurs occupants.' : 'Cette fourchette confirme notre estimation.';
-  return { V, A: A || {}, T: T || [], P: P || {}, refs, dateEstim, validite: plusMois(dateEstim, 3), moyenne: ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : NaN, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn: V.rdt_on !== 'Non',
+  return { V, A: A || {}, T: T || [], P: P || {}, refs, dateEstim, validite: plusMois(dateEstim, 3), moyenne: ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : NaN, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn: V.rdt_on !== 'Non', achat, achatOn: V.achat_on !== 'Non' && achat.mensualite > 0,
     adresseComplete: [V.adresse, [V.cp, V.commune].filter(Boolean).join(' ')].filter(Boolean).join(', ') };
 }
 const PAGES = {
-  couverture: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  couverture: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: center; padding-top: 52px">
     <img src="logo-grand.png" alt="Viabilis Immo" style="width: 250px; height: auto; display: block">
   </div>
@@ -46,7 +51,7 @@ const PAGES = {
     <div style="font-size: 12px; letter-spacing: 1px">Chaussée d'Alsemberg 127 · 1060 Saint-Gilles</div>
   </div>
 </div>`; },
-  valeur: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  valeur: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -88,7 +93,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 24px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  bien: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  bien: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -109,12 +114,12 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  calcul: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  calcul: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
   </div>
-  <div style="padding: 30px 56px 0; display: flex; flex-direction: column; gap: 18px">
+  <div style="padding: 30px 56px 0; display: flex; flex-direction: column; gap: 13px">
     <div>
       <div style="font-size: 13px; font-weight: 700; color: #D0143C; letter-spacing: 1px">03</div>
       <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 1.12; font-weight: 500; letter-spacing: 0.5px">COMMENT NOUS<br><span style="font-weight: 800; color: #D0143C">L'AVONS CALCULÉ</span></h1>
@@ -140,12 +145,13 @@ const PAGES = {
       <div style="font-size: 10px; line-height: 1.4; color: #4a5964">Loyer annuel ÷ rendement. Rendement brut : avant charges, précompte et vide locatif. ${E(rdtConclusion)}</div>
     </div>` : ""}
     </div>
+    ${achatOn ? `<div style="border-left: 4px solid #22313F; background: #F1F4F6; padding: 10px 16px; display: flex; flex-direction: column; gap: 4px"><div style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #22313F">CONTRÔLE PAR LA CAPACITÉ D'ACHAT</div><div style="font-size: 12px; line-height: 1.45; color: #34434f">Au prix affiché de <b>${eur(V.v_presentation)}</b>, un acquéreur avec ${E(achat.apportPct)} % d'apport rembourserait environ <b>${eur(achat.mensualite)}/mois</b> sur ${E(achat.duree)} ans à ${E(achat.taux)} %, soit un revenu net d'environ <b>${eur(achat.revenu)}/mois</b> (mensualité au tiers du revenu, frais d'achat compris, abattement bruxellois appliqué).</div></div>` : ""}
   </div>
   <div style="position: absolute; left: 56px; bottom: 30px; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; color: #5a6873">VIABILIS IMMO · DOCUMENT CONFIDENTIEL · 03</div>
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  choisir: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  choisir: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -167,7 +173,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  agence: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  agence: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -195,7 +201,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  vendre: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  vendre: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 96px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION</div>
@@ -226,7 +232,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  methode: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  methode: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 112px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION · ÉTAPE 1</div>
@@ -287,7 +293,7 @@ const PAGES = {
   <div style="position: absolute; right: 0; bottom: 0; width: 420px; height: 82px; background: #22313F; clip-path: polygon(100% 0, 100% 100%, 0 100%)"></div>
   <div style="position: absolute; right: 44px; bottom: 26px; font-size: 13px; font-weight: 600; letter-spacing: 3px; color: #ffffff">WWW.VIABILIS.BE</div>
 </div>`; },
-  invitation: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
+  invitation: (d) => { const { V, A, T, P, refs, dateEstim, validite, moyenne, repere, rdtBas, rdtHaut, rdtConclusion, rdtOn, achat, achatOn, adresseComplete } = d; return `<div style="width: 794px; height: 1123px; box-sizing: border-box; position: relative; overflow: hidden; background: #ffffff; font-family: Montserrat, sans-serif; color: #22313F">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 40px 56px 0">
     <img src="logo.png" alt="Viabilis Immo" style="width: 112px; height: auto; display: block">
     <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #2E7A82">VOTRE ESTIMATION · ÉTAPE 2</div>

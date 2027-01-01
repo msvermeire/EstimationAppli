@@ -76,7 +76,9 @@ const S = [
   {k:'rdt_on',l:'Afficher le contrôle par le rendement ?',ty:'chips',o:['Oui','Non'],rap:1},
   {ty:'row',q:[{k:'loyer_min',l:'Loyer estimé min',ty:'num',u:'€'},{k:'loyer_max',l:'Loyer estimé max',ty:'num',u:'€'}]},
   {ty:'row',q:[{k:'rdt_min',l:'Rendement brut min',ty:'num',u:'%'},{k:'rdt_max',l:'Rendement brut max',ty:'num',u:'%'}]},
-  {ty:'rdt'}]},
+  {ty:'rdt'},
+  {k:'achat_on',l:'Afficher le contrôle par la capacité d\'achat ?',ty:'chips',o:['Oui','Non'],rap:1,s:"Mensualité d'un acquéreur au prix affiché et revenu nécessaire."},
+  {ty:'row',q:[{k:'achat_apport',l:'Apport de l\'acquéreur',ty:'num',u:'%',s:'Vide = 20 %'},{k:'achat_taux',l:'Taux du crédit',ty:'num',u:'%',s:'Vide = 3,2 %'}]}]},
  {t:'Le rapport',w:'bureau',q:[
   {ty:'btn',id:'voir',l:'Voir le rapport'},
   {k:'date_estim',l:"Date de l'estimation",ty:'date',rap:1,s:"Vide = date du jour. Le rapport est valable 3 mois."},
@@ -92,7 +94,7 @@ const S = [
 ];
 
 // Champs sans lesquels une fiche ne peut pas être envoyée (s = n° de la section)
-const VERSION_APPLI = 17;
+const VERSION_APPLI = 18;
 const OBLIGATOIRES = [{ k: 'agent', l: "l'agent", s: 0 }, { k: 'nom', l: 'le nom du propriétaire', s: 0 }, { k: 'adresse', l: "l'adresse du bien", s: 1 }, { k: 'commune', l: 'la commune', s: 1 }];
 
 /* ---------- Stockage dans le téléphone (IndexedDB) ---------- */
